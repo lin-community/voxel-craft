@@ -1,0 +1,204 @@
+//! `wasm32-none` browser client for `voxel-craft`.
+//! Exports linear-memory RGBA8888 framebuffer (`SoftRenderer3d`), first-person movement/look,
+//! raycast break/place, hotbar selection, greedy/naive mesh stats, and deterministic `WorldHash64`.
+@file:Unsafe
+
+import draw2d
+import gui
+import render3d
+import std.alloc
+import voxel_craft
+import voxel_craft.core
+
+internal struct VoxelWasmClient {
+	internal eng: core.VoxelEngine
+	internal renderer: render3d.SoftRenderer3d
+	internal fontCtx: core.HudFontState
+	internal guiCtx: gui.UiContext
+	internal hudSurf: gui.SoftwareSurface
+	internal pixels: List[U32]
+	internal rgbaOut: *U8
+	internal w: I64
+	internal h: I64
+}
+
+// SAFETY: `wasm32-none` executes single-threaded; exported host entrypoints access `active` sequentially.
+unsafe var active: ?^VoxelWasmClient = .None
+
+@Export("Width")
+pub fun Width() -> I32 {
+	core.SOFT_WIDTH as I32
+}
+
+@Export("Height")
+pub fun Height() -> I32 {
+	core.SOFT_HEIGHT as I32
+}
+
+@Export("Init")
+pub fun Init() -> I32 {
+	if active == .None {
+		let w = core.SOFT_WIDTH
+		let h = core.SOFT_HEIGHT
+		let eng = match core.VoxelEngine.New(core.WORLD_SEED, w, h) {
+			.Ok(e) => e
+			.Err(_) => return 0
+		}
+		let cfg = render3d.SoftRenderConfig{
+			width: w
+			height: h
+			enableShadows: true
+			shadowMapSize: 256
+			shadowBias: 0.012f32
+			shadowPcf3x3: false
+			enableBackfaceCull: true
+			enableFog: true
+			enableBilinear: false
+			maxTrianglesPerFrame: 250_000
+		}
+		let renderer = match render3d.SoftRenderer3d.New(cfg) {
+			.Ok(r) => r
+			.Err(_) => return 0
+		}
+		var pixels: List[U32] = List[U32].WithCapacity(w * h)
+		var i: I64 = 0
+		for i < w * h {
+			pixels.Push(core.COLOR_SKY_ZENITH)
+			i += 1
+		}
+		let hudSurf = gui.SoftwareSurface.NewFilled(core.HUD_WIDTH, core.HUD_HEIGHT, gui.Color.Rgba(0u8, 0u8, 0u8, 0u8))
+		active = .Some(box VoxelWasmClient{
+			eng: eng
+			renderer: renderer
+			fontCtx: core.HudFontState.New(voxel_craft.HudFontBytes())
+			guiCtx: gui.UiContext.New(core.HUD_WIDTH as F64, core.HUD_HEIGHT as F64)
+			hudSurf: hudSurf
+			pixels: pixels
+			rgbaOut: alloc.Alloc[U8](w * h * 4)
+			w: w
+			h: h
+		})
+	}
+	1
+}
+
+@Export("RgbaPtr")
+pub fun RgbaPtr() -> I32 {
+	if let .Some(c) = active {
+		return c.rgbaOut as I32
+	}
+	0
+}
+
+@Export("Step")
+pub fun Step(moveFwd: F64, moveRight: F64, jump: I32) {
+	if let .Some(c) = active {
+		_ = c.eng.Step(moveFwd, moveRight, jump != 0, core.FIXED_DT_SEC)
+	}
+}
+
+@Export("LookDelta")
+pub fun LookDelta(dYaw: F64, dPitch: F64) {
+	if let .Some(c) = active {
+		c.eng.useCustomCamera = false
+		c.eng.player.RotateLook(dYaw, dPitch)
+		c.eng.RefreshCameraAndRaycast()
+	}
+}
+
+@Export("SelectSlot")
+pub fun SelectSlot(slot: I32) {
+	if let .Some(c) = active {
+		c.eng.player.SelectSlot(slot as I64)
+	}
+}
+
+@Export("BreakBlock")
+pub fun BreakBlock() -> I32 {
+	if let .Some(c) = active {
+		match c.eng.BreakBlock() {
+			.Ok(changed) => return if changed { 1 } else { 0 }
+			.Err(_) => return 0
+		}
+	}
+	0
+}
+
+@Export("PlaceBlock")
+pub fun PlaceBlock() -> I32 {
+	if let .Some(c) = active {
+		match c.eng.PlaceBlock() {
+			.Ok(changed) => return if changed { 1 } else { 0 }
+			.Err(_) => return 0
+		}
+	}
+	0
+}
+
+@Export("WorldHashHi")
+pub fun WorldHashHi() -> I32 {
+	if let .Some(c) = active {
+		return ((c.eng.WorldHash64() >> 32u64) & 0xFFFFFFFFu64) as I32
+	}
+	0
+}
+
+@Export("WorldHashLo")
+pub fun WorldHashLo() -> I32 {
+	if let .Some(c) = active {
+		return (c.eng.WorldHash64() & 0xFFFFFFFFu64) as I32
+	}
+	0
+}
+
+@Export("GreedyQuadCount")
+pub fun GreedyQuadCount() -> I32 {
+	if let .Some(c) = active {
+		return c.eng.sceneBuilder.totalGreedyQuads as I32
+	}
+	0
+}
+
+@Export("NaiveQuadCount")
+pub fun NaiveQuadCount() -> I32 {
+	if let .Some(c) = active {
+		return c.eng.sceneBuilder.totalNaiveQuads as I32
+	}
+	0
+}
+
+@Export("Render")
+pub fun Render() {
+	if let .Some(c) = active {
+		_ = voxel_craft.RenderSoftSceneInto(
+			var c.renderer,
+			var c.eng.sceneBuilder.scene,
+			c.eng.camera,
+			var c.pixels,
+			c.w,
+			c.h
+		)
+		let edges = c.eng.CollectHighlightEdges()
+		voxel_craft.DrawVoxelOverlay(var c.pixels, c.w, c.h, edges.AsSlice(), true, c.eng.player.selectedSlot)
+		let dl = core.BuildHudDrawList(c.guiCtx, c.eng.BuildMetrics(60.0))
+		c.hudSurf.Clear(gui.Color.Rgba(0u8, 0u8, 0u8, 0u8))
+		voxel_craft.RenderGuiDrawList(var c.hudSurf, dl, var c.fontCtx)
+		voxel_craft.CompositeGuiOverlay(var c.pixels, c.w, c.h, 8, 8, c.hudSurf)
+
+		let n = c.w * c.h
+		var i: I64 = 0
+		for i < n {
+			let px = c.pixels[i]
+			let base = i * 4
+			c.rgbaOut[base] = draw2d.RgbaToR(px)
+			c.rgbaOut[base + 1] = draw2d.RgbaToG(px)
+			c.rgbaOut[base + 2] = draw2d.RgbaToB(px)
+			c.rgbaOut[base + 3] = draw2d.RgbaToA(px)
+			i += 1
+		}
+	}
+}
+
+pub fun Main() -> I64 {
+	0
+}

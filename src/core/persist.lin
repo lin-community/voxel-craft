@@ -1,0 +1,95 @@
+//! `gzip`-compressed chunk binary persistence (`VCHK` v1 format).
+//! Header (20 bytes): magic `"VCHK"` (4B) + version `U16` (2B) + flags `U16` (2B)
+//! + chunkX `I32` (4B) + chunkZ `I32` (4B) + volume `U32` (4B),
+//! followed by raw block IDs (`CHUNK_VOLUME` bytes), compressed with `gzip.GzipCompress`.
+
+import gzip
+
+const MAGIC_0: U8 = b'V'
+const MAGIC_1: U8 = b'C'
+const MAGIC_2: U8 = b'H'
+const MAGIC_3: U8 = b'K'
+const FORMAT_VERSION: U16 = 1u16
+const HEADER_LEN: I64 = 20
+
+fun PushU16LE(var dst: List[U8], v: U16) {
+	dst.Push((v & 0xFFu16) as U8)
+	dst.Push(((v >> 8u16) & 0xFFu16) as U8)
+}
+
+fun PushU32LE(var dst: List[U8], v: U32) {
+	dst.Push((v & 0xFFu32) as U8)
+	dst.Push(((v >> 8u32) & 0xFFu32) as U8)
+	dst.Push(((v >> 16u32) & 0xFFu32) as U8)
+	dst.Push(((v >> 24u32) & 0xFFu32) as U8)
+}
+
+fun ReadU16LE(src: Slice[U8], off: I64) -> U16 {
+	(src[off] as U16) | ((src[off + 1] as U16) << 8u16)
+}
+
+fun ReadU32LE(src: Slice[U8], off: I64) -> U32 {
+	(src[off] as U32) | ((src[off + 1] as U32) << 8u32) | ((src[off + 2] as U32) << 16u32) |
+		((src[off + 3] as U32) << 24u32)
+}
+
+/// Serializes a `Chunk` into a `gzip`-compressed RFC 1952 byte stream.
+pub fun EncodeChunkGzip(ch: Chunk) -> List[U8] {
+	var raw: List[U8] = List[U8].WithCapacity(HEADER_LEN + CHUNK_VOLUME)
+	raw.Push(MAGIC_0)
+	raw.Push(MAGIC_1)
+	raw.Push(MAGIC_2)
+	raw.Push(MAGIC_3)
+	PushU16LE(var raw, FORMAT_VERSION)
+	PushU16LE(var raw, 0u16)
+	PushU32LE(var raw, ch.coord.cx as U32)
+	PushU32LE(var raw, ch.coord.cz as U32)
+	PushU32LE(var raw, ch.blocks.Len() as U32)
+	raw.AppendSlice(ch.blocks.AsSlice())
+	gzip.GzipCompress(raw)
+}
+
+/// Decompresses and validates a `gzip`-encoded `VCHK` chunk payload.
+pub fun DecodeChunkGzip(compressed: List[U8]) -> Chunk ! VoxelError {
+	let maxBytes = HEADER_LEN + CHUNK_VOLUME + 64
+	let raw = match gzip.GzipDecompressWithLimit(compressed, maxBytes) {
+		.Ok(bytes) => bytes
+		.Err(e) => return .Err(VoxelError.New(.CompressionError, e.ToString()))
+	}
+	if raw.Len() < HEADER_LEN {
+		return .Err(VoxelError.New(.InvalidData, "chunk payload shorter than header"))
+	}
+	let s = raw.AsSlice()
+	if s[0] != MAGIC_0 || s[1] != MAGIC_1 || s[2] != MAGIC_2 || s[3] != MAGIC_3 {
+		return .Err(VoxelError.New(.InvalidData, "invalid chunk magic (expected VCHK)"))
+	}
+	let ver = ReadU16LE(s, 4)
+	if ver != FORMAT_VERSION {
+		return .Err(VoxelError.New(.InvalidData, "unsupported chunk format version"))
+	}
+	let cx = ReadU32LE(s, 8) as I32 as I64
+	let cz = ReadU32LE(s, 12) as I32 as I64
+	let vol = ReadU32LE(s, 16) as I64
+	if vol != CHUNK_VOLUME || raw.Len() != HEADER_LEN + CHUNK_VOLUME {
+		return .Err(VoxelError.New(.InvalidData, "chunk volume mismatch"))
+	}
+	var blocks: List[U8] = List[U8].WithCapacity(CHUNK_VOLUME)
+	blocks.AppendSlice(s[HEADER_LEN..HEADER_LEN + CHUNK_VOLUME])
+	.Ok(Chunk{ coord: ChunkCoord{ cx: cx; cz: cz }; blocks: blocks; dirty: true })
+}
+
+/// Encodes every chunk in `world` into a list of gzip buffers for snapshot/stats.
+pub fun EncodeWorldChunksGzip(world: ChunkWorld) -> struct(List[List[U8]], I64, I64) {
+	var encoded: List[List[U8]] = List[List[U8]].WithCapacity(world.ChunkCount())
+	var totalRaw: I64 = 0
+	var totalCompressed: I64 = 0
+	var i: I64 = 0
+	for i < world.ChunkCount() {
+		let bs = EncodeChunkGzip(world.chunks[i])
+		totalRaw += HEADER_LEN + CHUNK_VOLUME
+		totalCompressed += bs.Len()
+		encoded.Push(bs)
+		i += 1
+	}
+	.(encoded, totalRaw, totalCompressed)
+}

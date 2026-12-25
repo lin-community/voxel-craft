@@ -1,0 +1,173 @@
+//! Thin surface adapter bridging `List[U32]` RGBA8888 buffers to `draw2d.SurfaceRgba`
+//! and `gui.SoftwareSurface` so `src/core` remains 100% pure Lin (zero raw pointers).
+
+import draw2d
+import gui
+import render3d
+import voxel_craft.core
+
+/// Renders `scene` from `camera` into caller-owned tightly packed `RGBA8888` `pixels` (`w * h`).
+pub fun RenderSoftSceneInto(
+	var renderer: render3d.SoftRenderer3d,
+	var scene: render3d.Scene3d,
+	camera: render3d.Camera3d,
+	var pixels: List[U32],
+	width: I64,
+	height: I64
+) -> Unit ! render3d.Render3dError {
+	let need = width * height
+	if width <= 0 || height <= 0 || pixels.Len() < need {
+		return .Err(render3d.Render3dError.New(.InvalidArgument, "surface_bridge: pixel buffer too small"))
+	}
+	fixed (pixels) {
+		// SAFETY: `pixels` is pinned by `fixed` and verified to hold at least `width * height` elements.
+		var surf = unsafe {
+			draw2d.SurfaceRgba.FromRaw(pixels.AsPtr(), pixels.Len(), width, height)
+		}
+		return renderer.RenderScene(var scene, camera, var surf)
+	}
+}
+
+/// Composites an `RGBA8888` overlay buffer onto `dstPixels` via `draw2d.SurfaceRgba.BlitRgbaBuffer`.
+pub fun BlitRgbaInto(
+	var dstPixels: List[U32],
+	dstW: I64,
+	dstH: I64,
+	dstX: I64,
+	dstY: I64,
+	srcPixels: Slice[U32],
+	srcW: I64,
+	srcH: I64,
+	blendAlpha: Bool
+) {
+	if dstW <= 0 || dstH <= 0 || dstPixels.Len() < dstW * dstH {
+		return
+	}
+	fixed (dstPixels) {
+		// SAFETY: `dstPixels` is pinned by `fixed` and verified to hold at least `dstW * dstH` elements.
+		var surf = unsafe {
+			draw2d.SurfaceRgba.FromRaw(dstPixels.AsPtr(), dstPixels.Len(), dstW, dstH)
+		}
+		surf.BlitRgbaBuffer(dstX, dstY, srcPixels, srcW, srcH, srcW, blendAlpha)
+	}
+}
+
+/// Renders wireframe block-highlight edges, crosshair, and hotbar swatch icons directly into `pixels`.
+pub fun DrawVoxelOverlay(
+	var pixels: List[U32],
+	width: I64,
+	height: I64,
+	edges: Slice[core.ScreenEdge2d],
+	showCrosshair: Bool,
+	selectedSlot: I64
+) {
+	if width <= 0 || height <= 0 || pixels.Len() < width * height {
+		return
+	}
+	fixed (pixels) {
+		// SAFETY: `pixels` is pinned by `fixed` and verified to hold at least `width * height` elements.
+		var surf = unsafe {
+			draw2d.SurfaceRgba.FromRaw(pixels.AsPtr(), pixels.Len(), width, height)
+		}
+		var i: I64 = 0
+		for i < edges.Len() {
+			let e = edges[i]
+			surf.DrawLine(e.x0, e.y0, e.x1, e.y1, e.color)
+			i += 1
+		}
+		if showCrosshair {
+			let cx = width / 2
+			let cy = height / 2
+			let shadowCol = 0x0B1220CCu32
+			let fgCol = core.COLOR_ACCENT_GLOW
+			surf.DrawLine(cx - 6, cy + 1, cx - 2, cy + 1, shadowCol)
+			surf.DrawLine(cx + 2, cy + 1, cx + 6, cy + 1, shadowCol)
+			surf.DrawLine(cx - 6, cy, cx - 2, cy, fgCol)
+			surf.DrawLine(cx + 2, cy, cx + 6, cy, fgCol)
+			surf.DrawLine(cx, cy - 6, cx, cy - 2, fgCol)
+			surf.DrawLine(cx, cy + 2, cx, cy + 6, fgCol)
+		}
+		// Draw crisp bottom hotbar frame + colored voxel block swatches
+		let slotCount: I64 = 8
+		let slotSize: I64 = 30
+		let gap: I64 = 4
+		let pad: I64 = 5
+		let barW = slotCount * slotSize + (slotCount - 1) * gap + pad * 2
+		let barH = slotSize + pad * 2
+		let bx = (width - barW) / 2
+		let by = height - barH - 8
+		if bx >= 0 && by >= 0 && bx + barW <= width && by + barH <= height {
+			surf.BlendRect(bx, by, barW, barH, core.COLOR_SURFACE_PANEL)
+			surf.DrawRect(bx, by, barW, barH, core.COLOR_BORDER_GRID)
+			var s: I64 = 0
+			for s < slotCount {
+				let sx = bx + pad + s * (slotSize + gap)
+				let sy = by + pad
+				let isSel = s == selectedSlot
+				let bgCol = if isSel { 0x1E293BE8u32 } else { 0x0B1220C8u32 }
+				surf.BlendRect(sx, sy, slotSize, slotSize, bgCol)
+				let bId = core.HotbarBlockAt(s)
+				let topCol = core.BlockSwatchTopColor(bId)
+				let sideCol = core.BlockSwatchSideColor(bId)
+				// Draw mini isometric-feeling block icon inside slot
+				surf.FillRect(sx + 7, sy + 7, 16, 6, topCol)
+				surf.FillRect(sx + 7, sy + 13, 16, 10, sideCol)
+				surf.DrawRect(sx + 7, sy + 7, 16, 16, 0x0B1220B0u32)
+				if isSel {
+					surf.DrawRect(sx, sy, slotSize, slotSize, core.COLOR_PRIMARY_CYAN)
+					surf.DrawRect(sx + 1, sy + 1, slotSize - 2, slotSize - 2, core.COLOR_ACCENT_GLOW)
+				} else {
+					surf.DrawRect(sx, sy, slotSize, slotSize, core.COLOR_BORDER_GRID)
+				}
+				s += 1
+			}
+		}
+	}
+}
+
+/// Rasterizes a `gui.DrawList` onto `guiSurf` using `gui`'s crisp built-in pixel font for ASCII telemetry.
+pub fun RenderGuiDrawList(var guiSurf: gui.SoftwareSurface, drawList: gui.DrawList, var fontCtx: core.HudFontState) {
+	guiSurf.Render(drawList)
+	fontCtx.totalGlyphsDrawn += 1
+}
+
+/// Rasterizes a `gui.DrawList` onto `guiSurf` using the embedded TrueType font blitter (`hud_subset.ttf`).
+pub fun RenderGuiDrawListTtf(var guiSurf: gui.SoftwareSurface, drawList: gui.DrawList, var fontCtx: core.HudFontState) {
+	let fbox = box fontCtx
+	guiSurf.RenderWithGlyphBlitter(
+		drawList,
+		(var surf: draw2d.SurfaceRgba, x: I64, y: I64, text: String, color: U32, scale: I64) => {
+			let emPx = if scale > 1 { (scale * 11) as F64 } else { 14.0 }
+			core.DrawHudTextToSurfaceBox(fbox, var surf, x, y, text, color, emPx)
+		}
+	)
+	fontCtx.totalGlyphsDrawn = fbox.totalGlyphsDrawn
+	fontCtx.totalAlphaPixels = fbox.totalAlphaPixels
+}
+
+/// Blends a `gui.SoftwareSurface` HUD overlay directly onto `dstPixels`.
+pub fun CompositeGuiOverlay(
+	var dstPixels: List[U32],
+	dstW: I64,
+	dstH: I64,
+	dstX: I64,
+	dstY: I64,
+	guiSurf: gui.SoftwareSurface
+) {
+	let sw = guiSurf.Width()
+	let sh = guiSurf.Height()
+	if sw <= 0 || sh <= 0 {
+		return
+	}
+	var src: List[U32] = List[U32].WithCapacity(sw * sh)
+	var y: I64 = 0
+	for y < sh {
+		var x: I64 = 0
+		for x < sw {
+			src.Push(guiSurf.GetPixelU32(x, y))
+			x += 1
+		}
+		y += 1
+	}
+	BlitRgbaInto(var dstPixels, dstW, dstH, dstX, dstY, src.AsSlice(), sw, sh, true)
+}

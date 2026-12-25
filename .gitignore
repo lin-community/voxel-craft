@@ -1,0 +1,9 @@
+.lin/
+out/
+web/site/build/
+cmd/desktop/.lin/
+cmd/desktop/out/
+cmd/headless/.lin/
+cmd/headless/out/
+*.log
+.DS_Store

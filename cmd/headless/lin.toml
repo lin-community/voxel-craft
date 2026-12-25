@@ -1,0 +1,15 @@
+[package]
+name = "voxel-craft-headless"
+version = "0.1.0"
+lin = ">=0.21.3"
+entry = "src"
+description = "Headless golden PNG generator and metrics exporter for voxel-craft."
+description_zh = "voxel-craft 无头黄金图 PNG 生成器与指标导出工具。"
+license = "Apache-2.0"
+
+[dependencies]
+"lin-community/image" = ">=0.2.3"
+"lin-community/draw2d" = ">=0.2.2"
+"lin-community/render3d" = ">=0.1.2"
+"lin-community/gui" = ">=0.2.1"
+voxel_craft = { path = "../.." }

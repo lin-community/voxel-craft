@@ -1,0 +1,205 @@
+//! Player controller with axis-separated AABB collision resolution against the voxel grid,
+//! gravity, jump, walk/sprint movement, camera look angles, and hotbar slot selection.
+
+import core.math
+import render3d
+import vecmath
+
+pub const PLAYER_HALF_W: F64 = 0.30
+pub const PLAYER_HEIGHT: F64 = 1.75
+pub const PLAYER_EYE_HEIGHT: F64 = 1.52
+pub const PLAYER_MOVE_SPEED: F64 = 5.4
+pub const PLAYER_GRAVITY: F64 = 22.0
+pub const PLAYER_JUMP_VEL: F64 = 7.9
+const EPS: F64 = 1e-4
+
+/// Player physics & first-person camera state.
+pub struct PlayerState {
+	pub feetPos: vecmath.Vec3
+	pub velocity: vecmath.Vec3
+	pub yawRad: F64
+	pub pitchRad: F64
+	pub grounded: Bool
+	pub selectedSlot: I64
+}
+
+def PlayerState {
+	pub fun SpawnAt(x: F64, y: F64, z: F64, yawRad: F64, pitchRad: F64) -> PlayerState {
+		PlayerState{
+			feetPos: vecmath.Vec3.New(x, y, z)
+			velocity: vecmath.Vec3.Zero()
+			yawRad: yawRad
+			pitchRad: pitchRad
+			grounded: false
+			selectedSlot: 7 // Start on glowing Cyan Crystal slot
+		}
+	}
+
+	pub fun Bounds(self) -> vecmath.Aabb3 {
+		vecmath.Aabb3.New(
+			vecmath.Vec3.New(self.feetPos.x - PLAYER_HALF_W, self.feetPos.y, self.feetPos.z - PLAYER_HALF_W),
+			vecmath.Vec3.New(
+				self.feetPos.x + PLAYER_HALF_W,
+				self.feetPos.y + PLAYER_HEIGHT,
+				self.feetPos.z + PLAYER_HALF_W
+			)
+		)
+	}
+
+	pub fun EyePos(self) -> vecmath.Vec3 {
+		vecmath.Vec3.New(self.feetPos.x, self.feetPos.y + PLAYER_EYE_HEIGHT, self.feetPos.z)
+	}
+
+	/// Unit look direction derived from right-handed `(yawRad, pitchRad)`.
+	pub fun ForwardDir(self) -> vecmath.Vec3 {
+		let cp = math.Cos(self.pitchRad)
+		vecmath.Vec3.New(math.Sin(self.yawRad) * cp, math.Sin(self.pitchRad), -math.Cos(self.yawRad) * cp).Normalize()
+	}
+
+	/// Horizontal right vector (`forward x up`).
+	pub fun RightDir(self) -> vecmath.Vec3 {
+		vecmath.Vec3.New(math.Cos(self.yawRad), 0.0, math.Sin(self.yawRad))
+	}
+
+	/// Builds a `render3d.Camera3d` matching the player's eye position and orientation.
+	pub fun ToCamera(self, width: I64, height: I64) -> render3d.Camera3d {
+		let eye = self.EyePos()
+		let fwd = self.ForwardDir()
+		render3d.Camera3d{
+			eye: eye
+			target: eye.Add(fwd)
+			up: vecmath.Vec3.UnitY()
+			projection: .Perspective{
+				fovYRad: 1.0471975511965976 // 60 deg
+				aspect: width as F64 / math.Max(height as F64, 1.0)
+				zNear: 0.15
+				zFar: 110.0
+			}
+		}
+	}
+
+	/// Builds a picking `vecmath.Ray3` straight along the player's crosshair.
+	pub fun CenterRay(self) -> vecmath.Ray3 {
+		vecmath.Ray3.New(self.EyePos(), self.ForwardDir())
+	}
+
+	pub fun RotateLook(var self, dYaw: F64, dPitch: F64) {
+		self.yawRad += dYaw
+		self.pitchRad = math.Clamp(self.pitchRad + dPitch, -1.48, 1.48)
+	}
+
+	pub fun SelectSlot(var self, slot: I64) {
+		self.selectedSlot = math.ClampI64(slot, 0, HOTBAR_SLOT_COUNT - 1)
+	}
+
+	pub fun SelectedBlockId(self) -> U8 {
+		HotbarBlockAt(self.selectedSlot)
+	}
+
+	/// Returns `true` if `box3` overlaps any solid voxel in `world`.
+	pub fun OverlapsSolid(world: ChunkWorld, box3: vecmath.Aabb3) -> Bool {
+		let x0 = math.Floor(box3.min.x + EPS) as I64
+		let y0 = math.Floor(box3.min.y + EPS) as I64
+		let z0 = math.Floor(box3.min.z + EPS) as I64
+		let x1 = math.Floor(box3.max.x - EPS) as I64
+		let y1 = math.Floor(box3.max.y - EPS) as I64
+		let z1 = math.Floor(box3.max.z - EPS) as I64
+		var y = y0
+		for y <= y1 {
+			var z = z0
+			for z <= z1 {
+				var x = x0
+				for x <= x1 {
+					if world.IsSolidAt(x, y, z) {
+						return true
+					}
+					x += 1
+				}
+				z += 1
+			}
+			y += 1
+		}
+		false
+	}
+
+	/// Advances player physics using axis-separated AABB swept resolution against solid voxels.
+	pub fun StepPhysics(var self, world: ChunkWorld, moveFwd: F64, moveRight: F64, jump: Bool, dt: F64) {
+		let fx = math.Sin(self.yawRad)
+		let fz = -math.Cos(self.yawRad)
+		let rx = math.Cos(self.yawRad)
+		let rz = math.Sin(self.yawRad)
+		var wishX = fx * moveFwd + rx * moveRight
+		var wishZ = fz * moveFwd + rz * moveRight
+		let wLen = math.Sqrt(wishX * wishX + wishZ * wishZ)
+		if wLen > 1.0 {
+			wishX /= wLen
+			wishZ /= wLen
+		}
+		self.velocity.x = wishX * PLAYER_MOVE_SPEED
+		self.velocity.z = wishZ * PLAYER_MOVE_SPEED
+
+		if jump && self.grounded {
+			self.velocity.y = PLAYER_JUMP_VEL
+			self.grounded = false
+		}
+		self.velocity.y -= PLAYER_GRAVITY * dt
+		if self.velocity.y < -32.0 {
+			self.velocity.y = -32.0
+		}
+
+		// X axis
+		var nextPos = self.feetPos
+		let dx = self.velocity.x * dt
+		if dx != 0.0 {
+			nextPos.x = math.Clamp(nextPos.x + dx, PLAYER_HALF_W + 0.1, world.SizeX() as F64 - PLAYER_HALF_W - 0.1)
+			let bX = vecmath.Aabb3.New(
+				vecmath.Vec3.New(nextPos.x - PLAYER_HALF_W, nextPos.y, nextPos.z - PLAYER_HALF_W),
+				vecmath.Vec3.New(nextPos.x + PLAYER_HALF_W, nextPos.y + PLAYER_HEIGHT, nextPos.z + PLAYER_HALF_W)
+			)
+			if PlayerState.OverlapsSolid(world, bX) {
+				nextPos.x = self.feetPos.x
+				self.velocity.x = 0.0
+			}
+		}
+
+		// Z axis
+		let dz = self.velocity.z * dt
+		if dz != 0.0 {
+			nextPos.z = math.Clamp(nextPos.z + dz, PLAYER_HALF_W + 0.1, world.SizeZ() as F64 - PLAYER_HALF_W - 0.1)
+			let bZ = vecmath.Aabb3.New(
+				vecmath.Vec3.New(nextPos.x - PLAYER_HALF_W, nextPos.y, nextPos.z - PLAYER_HALF_W),
+				vecmath.Vec3.New(nextPos.x + PLAYER_HALF_W, nextPos.y + PLAYER_HEIGHT, nextPos.z + PLAYER_HALF_W)
+			)
+			if PlayerState.OverlapsSolid(world, bZ) {
+				nextPos.z = self.feetPos.z
+				self.velocity.z = 0.0
+			}
+		}
+
+		// Y axis
+		self.grounded = false
+		let dy = self.velocity.y * dt
+		nextPos.y = nextPos.y + dy
+		if nextPos.y < 0.0 {
+			nextPos.y = 0.0
+			self.velocity.y = 0.0
+			self.grounded = true
+		} else {
+			let bY = vecmath.Aabb3.New(
+				vecmath.Vec3.New(nextPos.x - PLAYER_HALF_W, nextPos.y, nextPos.z - PLAYER_HALF_W),
+				vecmath.Vec3.New(nextPos.x + PLAYER_HALF_W, nextPos.y + PLAYER_HEIGHT, nextPos.z + PLAYER_HALF_W)
+			)
+			if PlayerState.OverlapsSolid(world, bY) {
+				if dy < 0.0 {
+					let floorY = math.Floor(nextPos.y + EPS) + 1.0
+					nextPos.y = floorY
+					self.grounded = true
+				} else {
+					nextPos.y = self.feetPos.y
+				}
+				self.velocity.y = 0.0
+			}
+		}
+		self.feetPos = nextPos
+	}
+}

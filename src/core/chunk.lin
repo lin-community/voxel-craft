@@ -1,0 +1,258 @@
+//! Multi-chunk voxel grid storage (`Chunk`, `ChunkCoord`, `ChunkWorld`).
+//! Coordinates are right-handed: `+X` east, `+Y` up, `+Z` south.
+
+import vecmath
+
+/// Integer chunk coordinate on the XZ plane.
+pub struct ChunkCoord {
+	pub cx: I64
+	pub cz: I64
+}
+
+/// Integer world voxel coordinate.
+pub struct VoxelPos {
+	pub x: I64
+	pub y: I64
+	pub z: I64
+}
+
+def VoxelPos {
+	pub fun New(x: I64, y: I64, z: I64) -> VoxelPos {
+		VoxelPos{ x: x; y: y; z: z }
+	}
+
+	pub fun Equals(self, other: VoxelPos) -> Bool {
+		self.x == other.x && self.y == other.y && self.z == other.z
+	}
+}
+
+/// A `16 x 32 x 16` voxel chunk stored in flat XZY-packed order (`x + z*16 + y*256`).
+pub struct Chunk {
+	pub coord: ChunkCoord
+	pub blocks: List[U8]
+	pub dirty: Bool
+}
+
+fun ChunkIndex(lx: I64, ly: I64, lz: I64) -> I64 {
+	lx + lz * CHUNK_X + ly * (CHUNK_X * CHUNK_Z)
+}
+
+def Chunk {
+	pub fun NewEmpty(cx: I64, cz: I64) -> Chunk {
+		var blocks: List[U8] = List[U8].WithCapacity(CHUNK_VOLUME)
+		var i: I64 = 0
+		for i < CHUNK_VOLUME {
+			blocks.Push(BLOCK_AIR)
+			i += 1
+		}
+		Chunk{ coord: ChunkCoord{ cx: cx; cz: cz }; blocks: blocks; dirty: true }
+	}
+
+	pub fun InBounds(lx: I64, ly: I64, lz: I64) -> Bool {
+		lx >= 0 && lx < CHUNK_X && ly >= 0 && ly < CHUNK_Y && lz >= 0 && lz < CHUNK_Z
+	}
+
+	pub fun Get(self, lx: I64, ly: I64, lz: I64) -> U8 {
+		if !Chunk.InBounds(lx, ly, lz) {
+			return BLOCK_AIR
+		}
+		self.blocks[ChunkIndex(lx, ly, lz)]
+	}
+
+	pub fun Set(var self, lx: I64, ly: I64, lz: I64, blockId: U8) {
+		if !Chunk.InBounds(lx, ly, lz) {
+			return
+		}
+		let idx = ChunkIndex(lx, ly, lz)
+		if self.blocks[idx] != blockId {
+			self.blocks.Set(idx, blockId)
+			self.dirty = true
+		}
+	}
+
+	/// Counts non-air voxels in this chunk.
+	pub fun NonAirCount(self) -> I64 {
+		var count: I64 = 0
+		var i: I64 = 0
+		for i < self.blocks.Len() {
+			if self.blocks[i] != BLOCK_AIR {
+				count += 1
+			}
+			i += 1
+		}
+		count
+	}
+
+	/// World-space bounding box enclosing this chunk.
+	pub fun WorldBounds(self) -> vecmath.Aabb3 {
+		let ox = (self.coord.cx * CHUNK_X) as F64
+		let oz = (self.coord.cz * CHUNK_Z) as F64
+		vecmath.Aabb3.New(
+			vecmath.Vec3.New(ox, 0.0, oz),
+			vecmath.Vec3.New(ox + CHUNK_X as F64, CHUNK_Y as F64, oz + CHUNK_Z as F64)
+		)
+	}
+}
+
+/// Multi-chunk world grid (`WORLD_CHUNKS_X x WORLD_CHUNKS_Z` chunks).
+pub struct ChunkWorld {
+	pub chunksX: I64
+	pub chunksZ: I64
+	pub chunks: List[Chunk]
+	pub editCount: I64
+}
+
+def ChunkWorld {
+	pub fun New(chunksX: I64, chunksZ: I64) -> ChunkWorld {
+		var chunks: List[Chunk] = List[Chunk].WithCapacity(chunksX * chunksZ)
+		var cz: I64 = 0
+		for cz < chunksZ {
+			var cx: I64 = 0
+			for cx < chunksX {
+				chunks.Push(Chunk.NewEmpty(cx, cz))
+				cx += 1
+			}
+			cz += 1
+		}
+		ChunkWorld{
+			chunksX: chunksX
+			chunksZ: chunksZ
+			chunks: chunks
+			editCount: 0
+		}
+	}
+
+	pub fun ChunkCount(self) -> I64 {
+		self.chunks.Len()
+	}
+
+	pub fun SizeX(self) -> I64 {
+		self.chunksX * CHUNK_X
+	}
+
+	pub fun SizeY(self) -> I64 {
+		CHUNK_Y
+	}
+
+	pub fun SizeZ(self) -> I64 {
+		self.chunksZ * CHUNK_Z
+	}
+
+	pub fun InWorldBounds(self, wx: I64, wy: I64, wz: I64) -> Bool {
+		wx >= 0 && wx < self.SizeX() && wy >= 0 && wy < CHUNK_Y && wz >= 0 && wz < self.SizeZ()
+	}
+
+	pub fun ChunkIndexOf(self, cx: I64, cz: I64) -> I64 {
+		if cx < 0 || cx >= self.chunksX || cz < 0 || cz >= self.chunksZ {
+			return -1
+		}
+		cz * self.chunksX + cx
+	}
+
+	pub fun GetBlock(self, wx: I64, wy: I64, wz: I64) -> U8 {
+		if !self.InWorldBounds(wx, wy, wz) {
+			return BLOCK_AIR
+		}
+		let cx = wx / CHUNK_X
+		let cz = wz / CHUNK_Z
+		let lx = wx % CHUNK_X
+		let lz = wz % CHUNK_Z
+		self.chunks[cz * self.chunksX + cx].Get(lx, wy, lz)
+	}
+
+	pub fun SetBlock(var self, wx: I64, wy: I64, wz: I64, blockId: U8) -> Bool {
+		if !self.InWorldBounds(wx, wy, wz) {
+			return false
+		}
+		let cx = wx / CHUNK_X
+		let cz = wz / CHUNK_Z
+		let lx = wx % CHUNK_X
+		let lz = wz % CHUNK_Z
+		let ci = cz * self.chunksX + cx
+		var ch = self.chunks[ci]
+		let prev = ch.Get(lx, wy, lz)
+		if prev == blockId {
+			return false
+		}
+		ch.Set(lx, wy, lz, blockId)
+		self.chunks.Set(ci, ch)
+		// Mark bordering neighbor chunks dirty so cross-chunk face culling stays exact
+		if lx == 0 && cx > 0 {
+			let ni = cz * self.chunksX + (cx - 1)
+			var nch = self.chunks[ni]
+			nch.dirty = true
+			self.chunks.Set(ni, nch)
+		}
+		if lx == CHUNK_X - 1 && cx + 1 < self.chunksX {
+			let ni = cz * self.chunksX + (cx + 1)
+			var nch = self.chunks[ni]
+			nch.dirty = true
+			self.chunks.Set(ni, nch)
+		}
+		if lz == 0 && cz > 0 {
+			let ni = (cz - 1) * self.chunksX + cx
+			var nch = self.chunks[ni]
+			nch.dirty = true
+			self.chunks.Set(ni, nch)
+		}
+		if lz == CHUNK_Z - 1 && cz + 1 < self.chunksZ {
+			let ni = (cz + 1) * self.chunksX + cx
+			var nch = self.chunks[ni]
+			nch.dirty = true
+			self.chunks.Set(ni, nch)
+		}
+		self.editCount += 1
+		true
+	}
+
+	pub fun IsSolidAt(self, wx: I64, wy: I64, wz: I64) -> Bool {
+		IsSolidBlock(self.GetBlock(wx, wy, wz))
+	}
+
+	/// Deterministic FNV-1a 64-bit hash of the entire voxel world block data.
+	pub fun Hash64(self) -> U64 {
+		var h: U64 = 0xCBF29CE484222325u64
+		let prime: U64 = 0x100000001B3u64
+		var ci: I64 = 0
+		for ci < self.chunks.Len() {
+			let ch = self.chunks[ci]
+			var i: I64 = 0
+			for i < ch.blocks.Len() {
+				h = (h ^ (ch.blocks[i] as U64)) * prime
+				i += 1
+			}
+			ci += 1
+		}
+		h
+	}
+
+	/// Finds the highest solid block Y at `(wx, wz)`, or `-1` if column is empty.
+	pub fun TopSolidY(self, wx: I64, wz: I64) -> I64 {
+		var y = CHUNK_Y - 1
+		for y >= 0 {
+			if IsSolidBlock(self.GetBlock(wx, y, wz)) {
+				return y
+			}
+			y -= 1
+		}
+		-1
+	}
+
+	/// Counts occurrences of a specific block type across all chunks (used by tests/metrics).
+	pub fun CountBlock(self, blockId: U8) -> I64 {
+		var count: I64 = 0
+		var ci: I64 = 0
+		for ci < self.chunks.Len() {
+			let ch = self.chunks[ci]
+			var i: I64 = 0
+			for i < ch.blocks.Len() {
+				if ch.blocks[i] == blockId {
+					count += 1
+				}
+				i += 1
+			}
+			ci += 1
+		}
+		count
+	}
+}

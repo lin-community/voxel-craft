@@ -1,0 +1,409 @@
+//! Padded `18x34x18` (11,016 B) chunk buffer, face-axis stride table, and reusable
+//! boxed per-material mesh builders for zero-allocation greedy meshing. 100% pure safe Lin.
+
+import vecmath
+
+pub const PAD_X: I64 = 18
+pub const PAD_Y: I64 = 34
+pub const PAD_Z: I64 = 18
+pub const PAD_SLICE_Y: I64 = 18 * 18 // 324
+pub const PAD_VOLUME: I64 = 18 * 34 * 18 // 11016
+pub const PAD_ORIGIN: I64 = 1 + 18 + 324 // (1, 1, 1) in padded XZY layout
+
+@NoGC
+fun ShouldEmitFace(block: U8, neighbor: U8) -> Bool {
+	if block == BLOCK_AIR {
+		return false
+	}
+	if neighbor == BLOCK_AIR {
+		return true
+	}
+	if block == BLOCK_WATER {
+		return false
+	}
+	if block == BLOCK_LEAVES {
+		return neighbor == BLOCK_WATER
+	}
+	neighbor == BLOCK_WATER || neighbor == BLOCK_LEAVES
+}
+
+@NoGC
+fun EmitFaceMatIndex(block: U8, faceDir: I64) -> I32 {
+	if block == BLOCK_GRASS {
+		if faceDir == 2 {
+			MAT_GRASS_TOP
+		} else if faceDir == 3 {
+			MAT_DIRT
+		} else {
+			MAT_GRASS_SIDE
+		}
+	} else if block == BLOCK_DIRT {
+		MAT_DIRT
+	} else if block == BLOCK_STONE {
+		MAT_STONE
+	} else if block == BLOCK_SAND {
+		MAT_SAND
+	} else if block == BLOCK_SNOW {
+		MAT_SNOW
+	} else if block == BLOCK_WOOD {
+		if faceDir == 2 || faceDir == 3 {
+			MAT_WOOD_TOP
+		} else {
+			MAT_WOOD_SIDE
+		}
+	} else if block == BLOCK_LEAVES {
+		MAT_LEAVES
+	} else if block == BLOCK_WATER {
+		MAT_WATER
+	} else if block == BLOCK_CRYSTAL {
+		MAT_CRYSTAL
+	} else if block == BLOCK_BRICK {
+		MAT_BRICK
+	} else if block == BLOCK_COBBLE {
+		MAT_COBBLE
+	} else {
+		MAT_STONE
+	}
+}
+
+fun AxisStride(axis: I64) -> I64 {
+	if axis == 0 {
+		1
+	} else if axis == 1 {
+		PAD_SLICE_Y
+	} else {
+		PAD_X
+	}
+}
+
+fun AxisSize(axis: I64) -> I64 {
+	if axis == 1 {
+		CHUNK_Y
+	} else if axis == 0 {
+		CHUNK_X
+	} else {
+		CHUNK_Z
+	}
+}
+
+struct MatMeshBuilder {
+	positions: List[F32]
+	normals: List[F32]
+	uvs: List[F32]
+	indices: List[U32]
+}
+
+def MatMeshBuilder {
+	fun WithQuadCapacity(quadCap: I64) -> MatMeshBuilder {
+		let vCap = quadCap * 4
+		MatMeshBuilder{
+			positions: List[F32].WithCapacity(vCap * 3)
+			normals: List[F32].WithCapacity(vCap * 3)
+			uvs: List[F32].WithCapacity(vCap * 2)
+			indices: List[U32].WithCapacity(quadCap * 6)
+		}
+	}
+
+	fun Clear(var self) {
+		self.positions.Clear()
+		self.normals.Clear()
+		self.uvs.Clear()
+		self.indices.Clear()
+	}
+}
+
+/// Emits one quad using flat scalar arguments so Lin 0.21.3 emits zero >64B struct copies.
+fun EmitQuadFlat(
+	var pos: List[F32],
+	var norm: List[F32],
+	var uv: List[F32],
+	var idx: List[U32],
+	uAxis: I64,
+	vAxis: I64,
+	uXf: F32,
+	uYf: F32,
+	uZf: F32,
+	vXf: F32,
+	vYf: F32,
+	vZf: F32,
+	nx: F32,
+	ny: F32,
+	nz: F32,
+	ox: F32,
+	oy: F32,
+	oz: F32,
+	du: F32,
+	dv: F32
+) {
+	let baseIdx = (pos.Len() / 3) as U32
+	let udx = uXf * du
+	let udy = uYf * du
+	let udz = uZf * du
+	let vdx = vXf * dv
+	let vdy = vYf * dv
+	let vdz = vZf * dv
+
+	var u0 = 0.0f32
+	var v0 = 0.0f32
+	var u1 = du
+	var v1 = 0.0f32
+	var u2 = du
+	var v2 = dv
+	var u3 = 0.0f32
+	var v3 = dv
+	if vAxis == 1 {
+		v0 = dv
+		v1 = dv
+		v2 = 0.0f32
+		v3 = 0.0f32
+	} else if uAxis == 1 {
+		u0 = 0.0f32
+		v0 = du
+		u1 = 0.0f32
+		v1 = 0.0f32
+		u2 = dv
+		v2 = 0.0f32
+		u3 = dv
+		v3 = du
+	}
+
+	pos.Push(ox)
+	pos.Push(oy)
+	pos.Push(oz)
+	pos.Push(ox + udx)
+	pos.Push(oy + udy)
+	pos.Push(oz + udz)
+	pos.Push(ox + udx + vdx)
+	pos.Push(oy + udy + vdy)
+	pos.Push(oz + udz + vdz)
+	pos.Push(ox + vdx)
+	pos.Push(oy + vdy)
+	pos.Push(oz + vdz)
+
+	norm.Push(nx)
+	norm.Push(ny)
+	norm.Push(nz)
+	norm.Push(nx)
+	norm.Push(ny)
+	norm.Push(nz)
+	norm.Push(nx)
+	norm.Push(ny)
+	norm.Push(nz)
+	norm.Push(nx)
+	norm.Push(ny)
+	norm.Push(nz)
+
+	uv.Push(u0)
+	uv.Push(v0)
+	uv.Push(u1)
+	uv.Push(v1)
+	uv.Push(u2)
+	uv.Push(v2)
+	uv.Push(u3)
+	uv.Push(v3)
+
+	idx.Push(baseIdx)
+	idx.Push(baseIdx + 1u32)
+	idx.Push(baseIdx + 2u32)
+	idx.Push(baseIdx)
+	idx.Push(baseIdx + 2u32)
+	idx.Push(baseIdx + 3u32)
+}
+
+@NoGC
+fun ComputeBoundsFromPos(pos: List[F32]) -> vecmath.Aabb3 {
+	let n = pos.Len()
+	if n < 3 {
+		return vecmath.Aabb3.New(vecmath.Vec3.Zero(), vecmath.Vec3.Zero())
+	}
+	var minX = pos[0]
+	var minY = pos[1]
+	var minZ = pos[2]
+	var maxX = minX
+	var maxY = minY
+	var maxZ = minZ
+	var i: I64 = 3
+	for i < n {
+		let x = pos[i]
+		let y = pos[i + 1]
+		let z = pos[i + 2]
+		if x < minX {
+			minX = x
+		} else if x > maxX {
+			maxX = x
+		}
+		if y < minY {
+			minY = y
+		} else if y > maxY {
+			maxY = y
+		}
+		if z < minZ {
+			minZ = z
+		} else if z > maxZ {
+			maxZ = z
+		}
+		i += 3
+	}
+	vecmath.Aabb3.New(
+		vecmath.Vec3.New(minX as F64, minY as F64, minZ as F64),
+		vecmath.Vec3.New(maxX as F64, maxY as F64, maxZ as F64)
+	)
+}
+
+/// Reusable workspace holding the flat `18x34x18` padded chunk block buffer (11,016 B),
+/// reusable slice mask (512 ints), and pre-sized boxed per-material builders.
+pub struct MesherWorkspace {
+	padded: List[U8]
+	mask: List[I32]
+	builders: List[^MatMeshBuilder]
+	pub lastBounds: List[vecmath.Aabb3]
+}
+
+def MesherWorkspace {
+	pub fun New() -> ^MesherWorkspace {
+		var padded: List[U8] = List[U8].WithCapacity(PAD_VOLUME)
+		var i: I64 = 0
+		for i < PAD_VOLUME {
+			padded.Push(BLOCK_AIR)
+			i += 1
+		}
+		var mask: List[I32] = List[I32].WithCapacity(CHUNK_X * CHUNK_Y)
+		var mi: I64 = 0
+		for mi < CHUNK_X * CHUNK_Y {
+			mask.Push(-1)
+			mi += 1
+		}
+		var builders: List[^MatMeshBuilder] = List[^MatMeshBuilder].WithCapacity(MAT_COUNT)
+		var bounds: List[vecmath.Aabb3] = List[vecmath.Aabb3].WithCapacity(MAT_COUNT)
+		let zAabb = vecmath.Aabb3.New(vecmath.Vec3.Zero(), vecmath.Vec3.Zero())
+		var matIdx: I64 = 0
+		for matIdx < MAT_COUNT {
+			let quadCap = if matIdx == MAT_STONE as I64 || matIdx == MAT_GRASS_TOP as I64 ||
+					matIdx == MAT_GRASS_SIDE as I64 || matIdx == MAT_DIRT as I64 ||
+					matIdx == MAT_LEAVES as I64 {
+				256
+			} else {
+				96
+			}
+			builders.Push(box MatMeshBuilder.WithQuadCapacity(quadCap))
+			bounds.Push(zAabb)
+			matIdx += 1
+		}
+		box MesherWorkspace{
+			padded: padded
+			mask: mask
+			builders: builders
+			lastBounds: bounds
+		}
+	}
+
+	fun ResetBuilders(var self) {
+		var i: I64 = 0
+		for i < MAT_COUNT {
+			var b = self.builders[i]
+			b.Clear()
+			i += 1
+		}
+	}
+}
+
+fun CopyBorderX(world: ChunkWorld, nbIdx: I64, hasNb: Bool, srcX: I64, dstX: I64, yEnd: I64, var padded: List[U8]) {
+	var y: I64 = 0
+	if hasNb {
+		let nb = world.chunks[nbIdx].blocks
+		for y < yEnd {
+			let srcY = y * 256 + srcX
+			let dstY = (y + 1) * PAD_SLICE_Y + dstX
+			var z: I64 = 0
+			for z < CHUNK_Z {
+				padded[dstY + (z + 1) * PAD_X] = nb[srcY + z * 16]
+				z += 1
+			}
+			y += 1
+		}
+	} else {
+		for y < yEnd {
+			let dstY = (y + 1) * PAD_SLICE_Y + dstX
+			var z: I64 = 0
+			for z < CHUNK_Z {
+				padded[dstY + (z + 1) * PAD_X] = BLOCK_AIR
+				z += 1
+			}
+			y += 1
+		}
+	}
+}
+
+fun CopyBorderZ(world: ChunkWorld, nbIdx: I64, hasNb: Bool, srcZ: I64, dstZ: I64, yEnd: I64, var padded: List[U8]) {
+	var y: I64 = 0
+	if hasNb {
+		let nb = world.chunks[nbIdx].blocks
+		for y < yEnd {
+			let srcRow = y * 256 + srcZ * 16
+			let dstRow = (y + 1) * PAD_SLICE_Y + dstZ * PAD_X + 1
+			var x: I64 = 0
+			for x < CHUNK_X {
+				padded[dstRow + x] = nb[srcRow + x]
+				x += 1
+			}
+			y += 1
+		}
+	} else {
+		for y < yEnd {
+			let dstRow = (y + 1) * PAD_SLICE_Y + dstZ * PAD_X + 1
+			var x: I64 = 0
+			for x < CHUNK_X {
+				padded[dstRow + x] = BLOCK_AIR
+				x += 1
+			}
+			y += 1
+		}
+	}
+}
+
+/// Populates the flat `18x34x18` padded buffer for chunk `(cx, cz)` from the center chunk
+/// and its 4 XZ face-adjacent neighbors, returning `(minNonAirY, maxNonAirY)`.
+fun FillChunkPadded(world: ChunkWorld, cx: I64, cz: I64, var padded: List[U8]) -> struct(I64, I64) {
+	let chunksX = world.chunksX
+	let chunksZ = world.chunksZ
+	let ci = cz * chunksX + cx
+	let center = world.chunks[ci].blocks
+
+	var minY: I64 = CHUNK_Y
+	var maxY: I64 = -1
+	var y: I64 = 0
+	for y < CHUNK_Y {
+		let srcY = y * 256
+		let dstY = (y + 1) * PAD_SLICE_Y
+		var rowOr: U8 = 0u8
+		var z: I64 = 0
+		for z < CHUNK_Z {
+			let srcRow = srcY + z * 16
+			let dstRow = dstY + (z + 1) * PAD_X + 1
+			var x: I64 = 0
+			for x < CHUNK_X {
+				let blk = center[srcRow + x]
+				padded[dstRow + x] = blk
+				rowOr = rowOr | blk
+				x += 1
+			}
+			z += 1
+		}
+		if rowOr != 0u8 {
+			if y < minY {
+				minY = y
+			}
+			maxY = y
+		}
+		y += 1
+	}
+
+	let yEnd = if maxY >= 0 { maxY + 1 } else { 0 }
+	if yEnd > 0 {
+		CopyBorderX(world, ci - 1, cx > 0, 15, 0, yEnd, var padded)
+		CopyBorderX(world, ci + 1, cx + 1 < chunksX, 0, 17, yEnd, var padded)
+		CopyBorderZ(world, ci - chunksX, cz > 0, 15, 0, yEnd, var padded)
+		CopyBorderZ(world, ci + chunksX, cz + 1 < chunksZ, 0, 17, yEnd, var padded)
+	}
+	.(minY, maxY)
+}

@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>VoxelCraft · Lin 3D Voxel Sandbox</title>
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="dot"></span>
+      <strong>VoxelCraft</strong>
+      <span class="muted">Lin 0.21.3 · Pure SoftRenderer3d WASM</span>
+    </div>
+    <div class="badges">
+      <span class="badge ok">Greedy Meshing</span>
+      <span class="badge cyan">3D DDA Raycast</span>
+    </div>
+  </header>
+
+  <main class="layout">
+    <aside class="panel">
+      <h3>Controls</h3>
+      <p class="hint">
+        <strong>WASD</strong> Move · <strong>Space</strong> Jump<br />
+        <strong>Drag</strong> Look · <strong>1-8</strong> Select block<br />
+        <strong>Left Click</strong> Break · <strong>Right Click</strong> Place
+      </p>
+      <h3>Hotbar</h3>
+      <div class="slots" id="hotbar">
+        <button data-slot="0">1 Grass</button>
+        <button data-slot="1">2 Dirt</button>
+        <button data-slot="2">3 Stone</button>
+        <button data-slot="3">4 Cobble</button>
+        <button data-slot="4">5 Timber</button>
+        <button data-slot="5">6 Leaves</button>
+        <button data-slot="6">7 Brick</button>
+        <button data-slot="7" class="active">8 Crystal</button>
+      </div>
+      <h3>Actions</h3>
+      <div class="btn-row">
+        <button id="btn-break">Break</button>
+        <button id="btn-place" class="primary">Place</button>
+      </div>
+      <h3>Telemetry</h3>
+      <dl class="metrics">
+        <dt>FPS</dt><dd id="m-fps">--</dd>
+        <dt>Greedy</dt><dd id="m-greedy">--</dd>
+        <dt>Naive</dt><dd id="m-naive">--</dd>
+        <dt>Savings</dt><dd id="m-savings">--</dd>
+        <dt>Hash64</dt><dd id="m-hash" class="mono">--</dd>
+      </dl>
+    </aside>
+
+    <section class="viewport">
+      <canvas id="stage" width="640" height="360"></canvas>
+    </section>
+  </main>
+
+  <script type="module" src="./host.mjs"></script>
+</body>
+</html>

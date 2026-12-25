@@ -1,0 +1,237 @@
+//! `gui` dark-palette HUD & `font` (`RasterWorkspace` + `RasterizeGlyphInto`) TrueType text helper
+//! following the `Lin Cyan Editorial` / MidnightDark palette.
+
+import core.math
+import draw2d
+import font
+import gui
+
+/// Reusable TrueType HUD font state (`RasterWorkspace` + coverage buffer).
+pub struct HudFontState {
+	pub loaded: ?font.Font
+	pub ws: font.RasterWorkspace
+	pub cov: List[U8]
+	pub totalGlyphsDrawn: I64
+	pub totalAlphaPixels: I64
+}
+
+def HudFontState {
+	pub fun New(ttfBytes: List[U8]) -> HudFontState {
+		var loaded: ?font.Font = .None
+		if ttfBytes.Len() > 0 {
+			match font.Font.Parse(ttfBytes, font.FontOptions{}) {
+				.Ok(f) => {
+					loaded = .Some(f)
+				}
+				.Err(_) => {}
+			}
+		}
+		HudFontState{
+			loaded: loaded
+			ws: font.RasterWorkspace.WithCapacity(512, 128)
+			cov: List[U8].WithCapacity(4096)
+			totalGlyphsDrawn: 0
+			totalAlphaPixels: 0
+		}
+	}
+
+	pub fun IsLoaded(self) -> Bool {
+		match self.loaded {
+			.Some(_) => true
+			.None => false
+		}
+	}
+}
+
+fun NextUtf8Codepoint(bytes: Slice[U8], var pos: I64) -> U32 {
+	if pos >= bytes.Len() {
+		return 0u32
+	}
+	let b0 = bytes[pos] as U32
+	if (b0 & 0x80u32) == 0u32 {
+		pos += 1
+		return b0
+	}
+	if (b0 & 0xE0u32) == 0xC0u32 && pos + 1 < bytes.Len() {
+		let b1 = bytes[pos + 1] as U32
+		pos += 2
+		return ((b0 & 0x1Fu32) << 6u32) | (b1 & 0x3Fu32)
+	}
+	if (b0 & 0xF0u32) == 0xE0u32 && pos + 2 < bytes.Len() {
+		let b1 = bytes[pos + 1] as U32
+		let b2 = bytes[pos + 2] as U32
+		pos += 3
+		return ((b0 & 0x0Fu32) << 12u32) | ((b1 & 0x3Fu32) << 6u32) | (b2 & 0x3Fu32)
+	}
+	if (b0 & 0xF8u32) == 0xF0u32 && pos + 3 < bytes.Len() {
+		let b1 = bytes[pos + 1] as U32
+		let b2 = bytes[pos + 2] as U32
+		let b3 = bytes[pos + 3] as U32
+		pos += 4
+		return ((b0 & 0x07u32) << 18u32) | ((b1 & 0x3Fu32) << 12u32) | ((b2 & 0x3Fu32) << 6u32) | (b3 & 0x3Fu32)
+	}
+	pos += 1
+	b0
+}
+
+/// Boxed glyph rasterizer safe for capture inside `gui.SoftwareSurface.RenderWithGlyphBlitter`.
+pub fun DrawHudTextToSurfaceBox(
+	state: ^HudFontState,
+	var surf: draw2d.SurfaceRgba,
+	x: I64,
+	y: I64,
+	text: String,
+	color: U32,
+	emPx: F64
+) -> Bool {
+	let f = match state.loaded {
+		.Some(ff) => ff
+		.None => return false
+	}
+	let bytes = text.Bytes()
+	var pos: I64 = 0
+	var penX = x
+	let baselineY = y + math.Round(emPx * 0.85) as I64
+	let rgb = color & 0xFFFFFF00u32
+	var ws = state.ws
+	var cov = state.cov
+	for pos < bytes.Len() {
+		let cp = NextUtf8Codepoint(bytes, var pos)
+		if cp == 0u32 {
+			break
+		}
+		if cp == 32u32 {
+			penX += math.Max(4.0, math.Round(emPx * 0.36)) as I64
+			continue
+		}
+		let gid = f.GlyphId(cp)
+		match f.RasterizeGlyphInto(gid, emPx, var ws, var cov) {
+			.Ok(bm) => {
+				if bm.width > 0 && bm.height > 0 && cov.Len() >= bm.width * bm.height {
+					let n = bm.width * bm.height
+					var k: I64 = 0
+					for k < n {
+						if cov[k] > 0u8 {
+							state.totalAlphaPixels += 1
+						}
+						k += 1
+					}
+					surf.BlitAlphaMask(
+						penX + bm.left,
+						baselineY - bm.top,
+						cov.AsSlice()[0..n],
+						bm.width,
+						bm.height,
+						rgb | 0xFFu32
+					)
+					state.totalGlyphsDrawn += 1
+				}
+				penX += if bm.advancePx > 0 {
+					bm.advancePx
+				} else {
+					math.Round(emPx * 0.55) as I64
+				}
+			}
+			.Err(_) => {
+				penX += math.Round(emPx * 0.55) as I64
+			}
+		}
+	}
+	state.ws = ws
+	state.cov = cov
+	true
+}
+
+/// Counts non-zero alpha pixels rasterized for `text` at `emPx` (unit tests).
+pub fun MeasureHudTextAlphaPixels(var state: HudFontState, text: String, emPx: F64) -> I64 {
+	let f = match state.loaded {
+		.Some(ff) => ff
+		.None => return 0
+	}
+	let bytes = text.Bytes()
+	var pos: I64 = 0
+	var nonZero: I64 = 0
+	for pos < bytes.Len() {
+		let cp = NextUtf8Codepoint(bytes, var pos)
+		if cp == 0u32 || cp == 32u32 {
+			continue
+		}
+		let gid = f.GlyphId(cp)
+		match f.RasterizeGlyphInto(gid, emPx, var state.ws, var state.cov) {
+			.Ok(bm) => {
+				let n = bm.width * bm.height
+				var i: I64 = 0
+				for i < n && i < state.cov.Len() {
+					if state.cov[i] > 0u8 {
+						nonZero += 1
+					}
+					i += 1
+				}
+			}
+			.Err(_) => {}
+		}
+	}
+	nonZero
+}
+
+/// `Lin Cyan Editorial` / MidnightDark `gui.Theme`.
+pub fun VoxelDarkTheme() -> gui.Theme {
+	var t = gui.Theme.Dark()
+	t.background = gui.Color.FromU32(COLOR_BG_VOID)
+	t.surface = gui.Color.FromU32(COLOR_SURFACE_PANEL)
+	t.surfaceAlt = gui.Color.Rgba(22u8, 32u8, 51u8, 224u8)
+	t.panelHeader = gui.Color.Rgba(15u8, 23u8, 42u8, 232u8)
+	t.border = gui.Color.FromU32(COLOR_BORDER_GRID)
+	t.borderFocused = gui.Color.FromU32(COLOR_PRIMARY_CYAN)
+	t.text = gui.Color.FromU32(COLOR_TEXT_PRIMARY)
+	t.textMuted = gui.Color.FromU32(COLOR_TEXT_MUTED)
+	t.accent = gui.Color.FromU32(COLOR_PRIMARY_CYAN)
+	t.accentHover = gui.Color.FromU32(COLOR_ACCENT_GLOW)
+	t.accentActive = gui.Color.Rgb(14u8, 165u8, 233u8)
+	t.accentText = gui.Color.FromU32(COLOR_BG_VOID)
+	t.spacing = 4.0
+	t.padding = 7.0
+	t.cornerRadius = 6.0
+	t.borderWidth = 1.0
+	t.itemHeight = 16.0
+	t
+}
+
+/// Telemetry displayed inside the compact top-left HUD card.
+pub struct VoxelHudMetrics {
+	pub fps: F64 = 60.0
+	pub visibleChunks: I64 = 0
+	pub totalChunks: I64 = 0
+	pub greedyQuads: I64 = 0
+	pub naiveQuads: I64 = 0
+	pub reductionPct: F64 = 0.0
+	pub triCount: I64 = 0
+	pub editCount: I64 = 0
+	pub selectedSlot: I64 = 7
+	pub selectedBlockName: String = "Crystal"
+	pub targetHit: Bool = false
+	pub targetLabel: String = "none"
+	pub backendLabel: String = "SoftRaster"
+	pub playerPosLabel: String = "0, 0, 0"
+}
+
+/// Builds the compact translucent top-left HUD panel `gui.DrawList`.
+pub fun BuildHudDrawList(ctx: gui.UiContext, metrics: VoxelHudMetrics) -> gui.DrawList {
+	ctx.BeginFrameWithTheme(gui.GuiInput.New(), VoxelDarkTheme())
+	ctx.BeginPanel("VoxelCraft - Lin 3D", (HUD_HEIGHT - 8) as F64)
+	_ = ctx.LabelColored(
+		"Quads: " + metrics.greedyQuads.ToString() + "/" + metrics.naiveQuads.ToString() +
+			" (-" + (math.Round(metrics.reductionPct) as I64).ToString() + "%)",
+		gui.Color.FromU32(COLOR_ACCENT_GLOW)
+	)
+	_ = ctx.MutedLabel("Chunks: " + metrics.visibleChunks.ToString() + "/" + metrics.totalChunks.ToString() +
+		" Tris: " + metrics.triCount.ToString())
+	_ = ctx.MutedLabel("Pos: " + metrics.playerPosLabel + " Edits: " + metrics.editCount.ToString())
+	_ = ctx.LabelColored(
+		"Slot[" + (metrics.selectedSlot + 1).ToString() + "]: " + metrics.selectedBlockName,
+		gui.Color.FromU32(COLOR_HEALTHY)
+	)
+	_ = ctx.MutedLabel("Target: " + metrics.targetLabel)
+	_ = ctx.EndPanel()
+	ctx.EndFrame()
+}

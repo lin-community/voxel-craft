@@ -1,0 +1,468 @@
+//! Optional OpenGL 3.3 Core hardware backend using `gfx_ffi@0.2.0`
+//! (`GlShaderProgram`, `GlMesh`, `GlRenderState`, `GlCullMode`, `GlBlendMode`)
+//! with `Mat4.Perspective` (`z in [-1, 1]`), chunk `GlMesh` upload, incremental
+//! dirty-chunk rebuild, and opaque/transparent GL33 draw submission.
+//! Falls back cleanly to `SoftRenderer3d` when OpenGL 3.3 is unavailable.
+
+import gfx_ffi
+import render3d
+import vecmath
+import voxel_craft.core
+
+pub const FALLBACK_MSG: String = "[fallback] OpenGL unavailable, using SoftRenderer3d"
+
+pub const VERT_SHADER_GL33: String = """
+	#version 330 core
+	layout(location = 0) in vec3 aPos;
+	layout(location = 1) in vec3 aNormal;
+	layout(location = 2) in vec2 aUv;
+	uniform mat4 uViewProj;
+	out vec3 vNormal;
+	out vec2 vUv;
+	void main() {
+	    vNormal = aNormal;
+	    vUv = aUv;
+	    gl_Position = uViewProj * vec4(aPos, 1.0);
+	}
+	"""
+
+pub const FRAG_SHADER_GL33: String = """
+	#version 330 core
+	in vec3 vNormal;
+	in vec2 vUv;
+	uniform vec3 uLightDir;
+	uniform vec4 uBaseColor;
+	out vec4 FragColor;
+	void main() {
+	    vec3 n = normalize(vNormal);
+	    float ndl = max(dot(n, normalize(-uLightDir)), 0.28);
+	    FragColor = vec4(uBaseColor.rgb * ndl, uBaseColor.a);
+	}
+	"""
+
+/// One uploaded material bucket belonging to a chunk in OpenGL memory.
+pub struct ChunkGlBucket {
+	pub matIndex: I32
+	pub nodeIndex: I32
+	pub transparent: Bool
+	pub mesh: gfx_ffi.GlMesh
+}
+
+/// All uploaded `GlMesh` buckets for one voxel chunk plus revision tag for incremental sync.
+pub struct ChunkGlSlot {
+	pub buckets: List[ChunkGlBucket]
+	pub firstNodeIndex: I32 = -1
+	pub firstNodeGen: U32 = 0u32
+	pub syncedNodeCount: I64 = -1
+}
+
+def ChunkGlSlot {
+	pub fun Empty() -> ChunkGlSlot {
+		ChunkGlSlot{
+			buckets: []
+			firstNodeIndex: -1
+			firstNodeGen: 0u32
+			syncedNodeCount: -1
+		}
+	}
+
+	pub fun DestroyBuckets(var self) {
+		var i: I64 = 0
+		for i < self.buckets.Len() {
+			var b = self.buckets[i]
+			b.mesh.Destroy()
+			i += 1
+		}
+		self.buckets.Clear()
+	}
+}
+
+/// Retained OpenGL 3.3 Core state including shader program, pipeline states, and chunk `GlMesh`es.
+pub struct GlBackendState {
+	pub api: ?gfx_ffi.GlApi
+	pub available: Bool
+	pub program: ?gfx_ffi.GlShaderProgram
+	pub stateOpaque: gfx_ffi.GlRenderState
+	pub stateTransparent: gfx_ffi.GlRenderState
+	pub stateOverlay: gfx_ffi.GlRenderState
+	pub layout: gfx_ffi.VertexLayout
+	pub chunkSlots: List[ChunkGlSlot]
+	pub uploadCount: I64
+	pub drawCallCount: I64
+	pub usedFallback: Bool
+}
+
+fun VoxelVertexLayout() -> gfx_ffi.VertexLayout {
+	gfx_ffi.VertexLayout.New().Push(0u32, "aPos", .Vec3).Push(1u32, "aNormal", .Vec3).Push(2u32, "aUv", .Vec2)
+}
+
+fun ToGfxMat4(src: vecmath.Mat4) -> gfx_ffi.Mat4 {
+	var arr: Array[F32, 16] = Array.Zero()
+	var i: I64 = 0
+	for i < 16 {
+		arr[i] = src.m[i] as F32
+		i += 1
+	}
+	gfx_ffi.Mat4{ m: arr }
+}
+
+fun PackMeshVertices(mesh: render3d.Mesh3d) -> List[U8] {
+	let vCount = mesh.positions.Len() / 3
+	if vCount <= 0 {
+		return []
+	}
+	let nLen = mesh.normals.Len()
+	let uLen = mesh.uvs.Len()
+	var interleaved: List[F32] = List[F32].WithCapacity(vCount * 8)
+	var i: I64 = 0
+	for i < vCount {
+		let p3 = i * 3
+		let u2 = i * 2
+		interleaved.Push(mesh.positions[p3])
+		interleaved.Push(mesh.positions[p3 + 1])
+		interleaved.Push(mesh.positions[p3 + 2])
+		if p3 + 2 < nLen {
+			interleaved.Push(mesh.normals[p3])
+			interleaved.Push(mesh.normals[p3 + 1])
+			interleaved.Push(mesh.normals[p3 + 2])
+		} else {
+			interleaved.Push(0.0f32)
+			interleaved.Push(1.0f32)
+			interleaved.Push(0.0f32)
+		}
+		if u2 + 1 < uLen {
+			interleaved.Push(mesh.uvs[u2])
+			interleaved.Push(mesh.uvs[u2 + 1])
+		} else {
+			interleaved.Push(0.0f32)
+			interleaved.Push(0.0f32)
+		}
+		i += 1
+	}
+	let byteLen = interleaved.Len() * 4
+	var out: List[U8] = List[U8].WithCapacity(byteLen)
+	fixed (interleaved) {
+		// SAFETY: `interleaved` is pinned by `fixed`; `byteLen == interleaved.Len() * 4` matches contiguous `F32` layout.
+		let p = unsafe { interleaved.AsPtr() as *U8 }
+		var bi: I64 = 0
+		for bi < byteLen {
+			// SAFETY: `bi < byteLen` stays within the pinned `interleaved` backing buffer.
+			out.Push(unsafe { p[bi] })
+			bi += 1
+		}
+	}
+	out
+}
+
+fun MaterialRgba(matIndex: I32) -> struct(F32, F32, F32, F32) {
+	if matIndex == core.MAT_GRASS_TOP {
+		.(0.32f32, 0.70f32, 0.31f32, 1.0f32)
+	} else if matIndex == core.MAT_GRASS_SIDE {
+		.(0.49f32, 0.36f32, 0.22f32, 1.0f32)
+	} else if matIndex == core.MAT_DIRT {
+		.(0.50f32, 0.34f32, 0.21f32, 1.0f32)
+	} else if matIndex == core.MAT_STONE {
+		.(0.53f32, 0.57f32, 0.61f32, 1.0f32)
+	} else if matIndex == core.MAT_SAND {
+		.(0.85f32, 0.78f32, 0.56f32, 1.0f32)
+	} else if matIndex == core.MAT_SNOW {
+		.(0.89f32, 0.93f32, 0.97f32, 1.0f32)
+	} else if matIndex == core.MAT_WOOD_SIDE {
+		.(0.46f32, 0.32f32, 0.19f32, 1.0f32)
+	} else if matIndex == core.MAT_WOOD_TOP {
+		.(0.67f32, 0.53f32, 0.34f32, 1.0f32)
+	} else if matIndex == core.MAT_LEAVES {
+		.(0.20f32, 0.53f32, 0.27f32, 1.0f32)
+	} else if matIndex == core.MAT_WATER {
+		.(0.18f32, 0.58f32, 0.84f32, 0.72f32)
+	} else if matIndex == core.MAT_CRYSTAL {
+		.(0.22f32, 0.77f32, 0.97f32, 1.0f32)
+	} else if matIndex == core.MAT_BRICK {
+		.(0.72f32, 0.35f32, 0.27f32, 1.0f32)
+	} else {
+		.(0.48f32, 0.52f32, 0.56f32, 1.0f32)
+	}
+}
+
+def GlBackendState {
+	pub fun BuildGlViewProj(cam: render3d.Camera3d) -> vecmath.Mat4 {
+		let v = vecmath.Mat4.LookAt(cam.eye, cam.target, cam.up)
+		let p = match cam.projection {
+			.Perspective{ fovYRad; aspect; zNear; zFar } => vecmath.Mat4.Perspective(fovYRad, aspect, zNear, zFar)
+			.Orthographic{ left; right; bottom; top; zNear; zFar } => vecmath.Mat4.Orthographic(
+				left,
+				right,
+				bottom,
+				top,
+				zNear,
+				zFar
+			)
+		}
+		p.Mul(v)
+	}
+
+	pub fun FallbackState() -> GlBackendState {
+		let states = MakeVoxelGlStates()
+		GlBackendState{
+			api: .None
+			available: false
+			program: .None
+			stateOpaque: states.0
+			stateTransparent: gfx_ffi.GlRenderState.TransparentAlpha()
+			stateOverlay: states.1
+			layout: VoxelVertexLayout()
+			chunkSlots: []
+			uploadCount: 0
+			drawCallCount: 0
+			usedFallback: true
+		}
+	}
+
+	pub fun TryInit(api: gfx_ffi.GlApi) -> GlBackendState {
+		let states = MakeVoxelGlStates()
+		let prog = match gfx_ffi.GlShaderProgram.Compile(api, VERT_SHADER_GL33, FRAG_SHADER_GL33) {
+			.Ok(p) => p
+			.Err(_) => return GlBackendState.FallbackState()
+		}
+		GlBackendState{
+			api: .Some(api)
+			available: true
+			program: .Some(prog)
+			stateOpaque: states.0
+			stateTransparent: gfx_ffi.GlRenderState.TransparentAlpha()
+			stateOverlay: states.1
+			layout: VoxelVertexLayout()
+			chunkSlots: []
+			uploadCount: 0
+			drawCallCount: 0
+			usedFallback: false
+		}
+	}
+
+	fun EnsureChunkSlots(var self, count: I64) {
+		for self.chunkSlots.Len() < count {
+			self.chunkSlots.Push(ChunkGlSlot.Empty())
+		}
+	}
+
+	/// Uploads or replaces GPU `GlMesh` buckets for chunk `ci`.
+	pub fun UploadChunk(
+		var self,
+		ci: I64,
+		scene: render3d.Scene3d,
+		slot: core.ChunkRenderSlot
+	) -> Unit ! gfx_ffi.GfxError {
+		let api = match self.api {
+			.Some(a) => a
+			.None => return .Err(gfx_ffi.GfxError.InvalidArgument("GL backend not initialized"))
+		}
+		self.EnsureChunkSlots(ci + 1)
+		var glSlot = self.chunkSlots[ci]
+		glSlot.DestroyBuckets()
+
+		var ni: I64 = 0
+		for ni < slot.nodeIds.Len() {
+			let nodeId = slot.nodeIds[ni]
+			let nIdx = nodeId.index as I64
+			if nIdx < 0 || nIdx >= scene.nodes.Len() {
+				ni += 1
+				continue
+			}
+			let node = scene.nodes[nIdx]
+			if !node.alive || node.meshIndex < 0 || node.meshIndex as I64 >= scene.meshes.Len() {
+				ni += 1
+				continue
+			}
+			let mesh = scene.meshes[node.meshIndex as I64]
+			let vBytes = PackMeshVertices(mesh)
+			if vBytes.Len() == 0 {
+				ni += 1
+				continue
+			}
+			let glMesh = try gfx_ffi.GlMesh.Create(api, self.layout, vBytes.AsSlice(), mesh.indices.AsSlice(), false)
+			glSlot.buckets.Push(ChunkGlBucket{
+				matIndex: node.materialIndex
+				nodeIndex: nodeId.index
+				transparent: node.materialIndex == core.MAT_WATER
+				mesh: glMesh
+			})
+			ni += 1
+		}
+
+		glSlot.syncedNodeCount = slot.nodeIds.Len()
+		if slot.nodeIds.Len() > 0 {
+			glSlot.firstNodeIndex = slot.nodeIds[0].index
+			glSlot.firstNodeGen = slot.nodeIds[0].generation
+		} else {
+			glSlot.firstNodeIndex = -1
+			glSlot.firstNodeGen = 0u32
+		}
+		self.chunkSlots.Set(ci, glSlot)
+		self.uploadCount += 1
+		.Ok(.())
+	}
+
+	/// Incrementally uploads only chunks whose scene node handles changed since the last sync.
+	pub fun SyncChangedChunks(
+		var self,
+		scene: render3d.Scene3d,
+		slots: Slice[core.ChunkRenderSlot]
+	) -> Unit ! gfx_ffi.GfxError {
+		if !self.available {
+			return .Ok(.())
+		}
+		self.EnsureChunkSlots(slots.Len())
+		var ci: I64 = 0
+		for ci < slots.Len() {
+			let slot = slots[ci]
+			let glSlot = self.chunkSlots[ci]
+			let firstIdx = if slot.nodeIds.Len() > 0 {
+				slot.nodeIds[0].index
+			} else {
+				-1
+			}
+			let firstGen = if slot.nodeIds.Len() > 0 {
+				slot.nodeIds[0].generation
+			} else {
+				0u32
+			}
+			if glSlot.syncedNodeCount != slot.nodeIds.Len() ||
+					glSlot.firstNodeIndex != firstIdx || glSlot.firstNodeGen != firstGen {
+				try self.UploadChunk(ci, scene, slot)
+			}
+			ci += 1
+		}
+		.Ok(.())
+	}
+
+	/// Submits visible chunk `GlMesh` buckets to OpenGL 3.3 (opaque pass followed by transparent pass).
+	pub fun DrawScene(
+		var self,
+		scene: render3d.Scene3d,
+		camera: render3d.Camera3d,
+		width: I32,
+		height: I32
+	) -> Unit ! gfx_ffi.GfxError {
+		let api = match self.api {
+			.Some(a) => a
+			.None => return .Err(gfx_ffi.GfxError.InvalidArgument("GL backend not initialized"))
+		}
+		let prog = match self.program {
+			.Some(p) => p
+			.None => return .Err(gfx_ffi.GfxError.InvalidArgument("GL shader program missing"))
+		}
+		let r = ((scene.clearColor >> 24u32) & 0xFFu32) as F32 / 255.0f32
+		let g = ((scene.clearColor >> 16u32) & 0xFFu32) as F32 / 255.0f32
+		let b = ((scene.clearColor >> 8u32) & 0xFFu32) as F32 / 255.0f32
+		try api.Viewport(0 as I32, 0 as I32, width, height)
+		try api.ClearColor(r, g, b, 1.0f32)
+		try api.Clear(gfx_ffi.GL_COLOR_BUFFER_BIT | gfx_ffi.GL_DEPTH_BUFFER_BIT)
+		try prog.Use()
+		try prog.SetMat4("uViewProj", ToGfxMat4(GlBackendState.BuildGlViewProj(camera)))
+		try prog.SetVec3("uLightDir", -0.48f32, -0.82f32, -0.34f32)
+
+		var calls: I64 = 0
+		try self.stateOpaque.Apply(api)
+		var ci: I64 = 0
+		for ci < self.chunkSlots.Len() {
+			let glSlot = self.chunkSlots[ci]
+			var bi: I64 = 0
+			for bi < glSlot.buckets.Len() {
+				let bucket = glSlot.buckets[bi]
+				if !bucket.transparent && bucket.nodeIndex >= 0 && bucket.nodeIndex as I64 < scene.nodes.Len() {
+					if scene.nodes[bucket.nodeIndex as I64].visible {
+						let c = MaterialRgba(bucket.matIndex)
+						try prog.SetVec4("uBaseColor", c.0, c.1, c.2, c.3)
+						try bucket.mesh.Draw(gfx_ffi.GL_TRIANGLES)
+						calls += 1
+					}
+				}
+				bi += 1
+			}
+			ci += 1
+		}
+
+		try self.stateTransparent.Apply(api)
+		ci = 0
+		for ci < self.chunkSlots.Len() {
+			let glSlot = self.chunkSlots[ci]
+			var bi: I64 = 0
+			for bi < glSlot.buckets.Len() {
+				let bucket = glSlot.buckets[bi]
+				if bucket.transparent && bucket.nodeIndex >= 0 && bucket.nodeIndex as I64 < scene.nodes.Len() {
+					if scene.nodes[bucket.nodeIndex as I64].visible {
+						let c = MaterialRgba(bucket.matIndex)
+						try prog.SetVec4("uBaseColor", c.0, c.1, c.2, c.3)
+						try bucket.mesh.Draw(gfx_ffi.GL_TRIANGLES)
+						calls += 1
+					}
+				}
+				bi += 1
+			}
+			ci += 1
+		}
+
+		self.drawCallCount = calls
+		.Ok(.())
+	}
+
+	pub fun DestroyChunkMeshes(var self) {
+		var i: I64 = 0
+		for i < self.chunkSlots.Len() {
+			var s = self.chunkSlots[i]
+			s.DestroyBuckets()
+			self.chunkSlots.Set(i, s)
+			i += 1
+		}
+		self.chunkSlots.Clear()
+	}
+
+	pub fun Destroy(var self) {
+		self.DestroyChunkMeshes()
+		match self.program {
+			.Some(p) => {
+				var pp = p
+				pp.Destroy()
+				self.program = .None
+			}
+			.None => {}
+		}
+		self.api = .None
+		self.available = false
+	}
+}
+
+pub fun TryLoadGlOrFallback() -> ?gfx_ffi.GlApi {
+	let loader = match gfx_ffi.GlLoader.Open() {
+		.Ok(l) => l
+		.Err(_) => {
+			Println(FALLBACK_MSG)
+			return .None
+		}
+	}
+	match loader.LoadApi() {
+		.Ok(api) => .Some(api)
+		.Err(_) => {
+			Println(FALLBACK_MSG)
+			.None
+		}
+	}
+}
+
+pub fun MakeVoxelGlStates() -> struct(gfx_ffi.GlRenderState, gfx_ffi.GlRenderState) {
+	var opaque = gfx_ffi.GlRenderState.Opaque3D()
+	opaque.cullMode = .Back
+	opaque.blendMode = .Opaque
+	var overlay = gfx_ffi.GlRenderState.UiOverlay()
+	overlay.cullMode = .None
+	overlay.blendMode = .Alpha
+	.(opaque, overlay)
+}
+
+pub fun GlBackendKindLabel(glActive: Bool) -> String {
+	if glActive {
+		core.BackendKind.OpenGl33.Label()
+	} else {
+		core.BackendKind.SoftRaster.Label()
+	}
+}

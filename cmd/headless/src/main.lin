@@ -1,0 +1,460 @@
+//! Deterministic headless CLI for `voxel-craft`:
+//! - Renders 4 golden PNG frames into `tests/golden/frame_*.png`
+//! - Writes `out/metrics.json` (greedy/naive quad counts, reduction %, gzip ratio, chunks, hash)
+//! - Writes `out/world_hash.txt` for bit-exact Native vs `wasm32-none` smoke verification
+
+import core.math
+import draw2d
+import gui
+import image
+import render3d
+import std.fs
+import std.os
+import vecmath
+import voxel_craft
+import voxel_craft.core
+
+fun JoinPath(dir: String, name: String) -> String {
+	if dir.Len() == 0 {
+		return name
+	}
+	let last = dir.ByteAt(dir.Len() - 1)
+	if last == b'/' || last == b'\\' {
+		dir + name
+	} else {
+		dir + "/" + name
+	}
+}
+
+fun ArgValue(args: List[String], flag: String, fallback: String) -> String {
+	var i: I64 = 0
+	for i + 1 < args.Len() {
+		if args[i] == flag {
+			return args[i + 1]
+		}
+		i += 1
+	}
+	fallback
+}
+
+fun U64ToHex(v: U64) -> String {
+	let hex = "0123456789abcdef"
+	var out = "0x"
+	var shift: I64 = 60
+	for shift >= 0 {
+		let nib = ((v >> (shift as U64)) & 0xFu64) as I64
+		out = out + String.FromBytes(hex.Bytes()[nib..nib + 1])
+		shift -= 4
+	}
+	out
+}
+
+fun PixelsToImage(pixels: Slice[U32], w: I64, h: I64) -> image.Image {
+	var raw: List[U8] = List[U8].WithCapacity(w * h * 4)
+	var i: I64 = 0
+	let n = w * h
+	for i < n {
+		let c = pixels[i]
+		raw.Push(draw2d.RgbaToR(c))
+		raw.Push(draw2d.RgbaToG(c))
+		raw.Push(draw2d.RgbaToB(c))
+		raw.Push(draw2d.RgbaToA(c))
+		i += 1
+	}
+	match image.Image.FromPixels(w, h, raw) {
+		.Ok(img) => img
+		.Err(_) => image.Image.New(1, 1)
+	}
+}
+
+fun SavePng(pixels: Slice[U32], w: I64, h: I64, outPath: String) -> Bool {
+	let img = PixelsToImage(pixels, w, h)
+	let encoded = match image.EncodePng(img) {
+		.Ok(bytes) => bytes
+		.Err(msg) => {
+			Println("PNG encode failed for " + outPath + ": " + msg)
+			return false
+		}
+	}
+	match fs.WriteBytes(outPath, encoded.AsSlice()) {
+		.Ok(_) => true
+		.Err(e) => {
+			Println("Write failed for " + outPath + ": " + e.ToString())
+			false
+		}
+	}
+}
+
+fun HasFlag(args: List[String], flag: String) -> Bool {
+	var i: I64 = 0
+	for i < args.Len() {
+		if args[i] == flag {
+			return true
+		}
+		i += 1
+	}
+	false
+}
+
+fun ArgIntValue(args: List[String], flag: String, fallback: I64) -> I64 {
+	let s = ArgValue(args, flag, "")
+	if s.Len() == 0 {
+		return fallback
+	}
+	var acc: I64 = 0
+	var i: I64 = 0
+	for i < s.Len() {
+		let b = s.ByteAt(i)
+		if b < b'0' || b > b'9' {
+			return fallback
+		}
+		acc = acc * 10 + (b - b'0') as I64
+		i += 1
+	}
+	acc
+}
+
+fun AbsDiff(a: I64, b: I64) -> I64 {
+	if a >= b { a - b } else { b - a }
+}
+
+fun VerifyPng(pixels: Slice[U32], w: I64, h: I64, goldenPath: String, maxAllowedDelta: I64) -> Bool {
+	let fileBytes = match fs.ReadBytes(goldenPath) {
+		.Ok(b) => b
+		.Err(e) => {
+			Println("[FAIL] " + goldenPath + ": read failed: " + e.ToString())
+			return false
+		}
+	}
+	let refImg = match image.DecodePng(fileBytes) {
+		.Ok(img) => img
+		.Err(msg) => {
+			Println("[FAIL] " + goldenPath + ": decode failed: " + msg)
+			return false
+		}
+	}
+	if refImg.width != w || refImg.height != h {
+		Println("[FAIL] " + goldenPath + ": dim mismatch got=" + w.ToString() + "x" + h.ToString() +
+			" ref=" + refImg.width.ToString() + "x" + refImg.height.ToString())
+		return false
+	}
+	let n = w * h
+	var maxDelta: I64 = 0
+	var maxRgbDelta: I64 = 0
+	var sumSq: F64 = 0.0
+	var mismatch: I64 = 0
+	var i: I64 = 0
+	for i < n {
+		let c = pixels[i]
+		let r = draw2d.RgbaToR(c) as I64
+		let g = draw2d.RgbaToG(c) as I64
+		let b = draw2d.RgbaToB(c) as I64
+		let a = draw2d.RgbaToA(c) as I64
+		let base = i * 4
+		let dr = AbsDiff(r, refImg.pixels[base] as I64)
+		let dg = AbsDiff(g, refImg.pixels[base + 1] as I64)
+		let db = AbsDiff(b, refImg.pixels[base + 2] as I64)
+		let da = AbsDiff(a, refImg.pixels[base + 3] as I64)
+		if dr > maxRgbDelta {
+			maxRgbDelta = dr
+		}
+		if dg > maxRgbDelta {
+			maxRgbDelta = dg
+		}
+		if db > maxRgbDelta {
+			maxRgbDelta = db
+		}
+		if dr > maxDelta {
+			maxDelta = dr
+		}
+		if dg > maxDelta {
+			maxDelta = dg
+		}
+		if db > maxDelta {
+			maxDelta = db
+		}
+		if da > maxDelta {
+			maxDelta = da
+		}
+		if dr > 0 || dg > 0 || db > 0 || da > 0 {
+			mismatch += 1
+			sumSq += (dr * dr + dg * dg + db * db) as F64
+		}
+		i += 1
+	}
+	if maxDelta == 0 {
+		Println("[PASS] " + goldenPath + ": exact bit match")
+		return true
+	}
+	let mse = sumSq / (n * 3) as F64
+	let psnr = if mse > 0.0 {
+		10.0 * math.Log10(65025.0 / mse)
+	} else {
+		999.0
+	}
+	let ok = maxDelta <= maxAllowedDelta
+	let tag = if ok { "[PASS]" } else { "[FAIL]" }
+	Println(tag + " " + goldenPath + ": maxDelta=" + maxDelta.ToString() + " maxRgb=" +
+		maxRgbDelta.ToString() + " mismatch=" + mismatch.ToString() + " psnr=" + psnr.ToString() +
+		"dB")
+	ok
+}
+
+fun RenderFrame(
+	var eng: core.VoxelEngine,
+	var renderer: render3d.SoftRenderer3d,
+	var guiCtx: gui.UiContext,
+	var hudSurf: gui.SoftwareSurface,
+	var fontCtx: core.HudFontState,
+	var pixels: List[U32],
+	showCrosshair: Bool,
+	outPath: String,
+	verifyOnly: Bool,
+	maxAllowedDelta: I64
+) -> Bool {
+	match voxel_craft.RenderSoftSceneInto(
+		var renderer,
+		var eng.sceneBuilder.scene,
+		eng.camera,
+		var pixels,
+		eng.width,
+		eng.height
+	) {
+		.Ok(_) => {}
+		.Err(e) => {
+			Println("render failed: " + e.ToString())
+			return false
+		}
+	}
+	let edges = eng.CollectHighlightEdges()
+	voxel_craft.DrawVoxelOverlay(
+		var pixels,
+		eng.width,
+		eng.height,
+		edges.AsSlice(),
+		showCrosshair,
+		eng.player.selectedSlot
+	)
+	let dl = core.BuildHudDrawList(guiCtx, eng.BuildMetrics(60.0))
+	hudSurf.Clear(gui.Color.Rgba(0u8, 0u8, 0u8, 0u8))
+	voxel_craft.RenderGuiDrawList(var hudSurf, dl, var fontCtx)
+	voxel_craft.CompositeGuiOverlay(var pixels, eng.width, eng.height, 8, 8, hudSurf)
+	if verifyOnly {
+		VerifyPng(pixels.AsSlice(), eng.width, eng.height, outPath, maxAllowedDelta)
+	} else {
+		SavePng(pixels.AsSlice(), eng.width, eng.height, outPath)
+	}
+}
+
+fun TrimAscii(s: String) -> String {
+	var start: I64 = 0
+	var end = s.Len()
+	for start < end {
+		let b = s.ByteAt(start)
+		if b == b' ' || b == b'\n' || b == b'\r' || b == b'\t' {
+			start += 1
+		} else {
+			break
+		}
+	}
+	for end > start {
+		let b = s.ByteAt(end - 1)
+		if b == b' ' || b == b'\n' || b == b'\r' || b == b'\t' {
+			end -= 1
+		} else {
+			break
+		}
+	}
+	String.FromBytes(s.Bytes()[start..end])
+}
+
+pub fun Main() -> I64 {
+	let args = os.Args()
+	let verifyGolden = HasFlag(args, "--verify-golden")
+	let tolerance = ArgIntValue(args, "--tolerance", 0)
+	let outDir = ArgValue(args, "--out", "out")
+	let goldenDir = ArgValue(args, "--golden-dir", "tests/golden")
+	if !verifyGolden {
+		_ = fs.EnsureDir(outDir)
+		_ = fs.EnsureDir(goldenDir)
+	}
+
+	let w = core.SOFT_WIDTH
+	let h = core.SOFT_HEIGHT
+	var eng = match core.VoxelEngine.New(core.WORLD_SEED, w, h) {
+		.Ok(e) => e
+		.Err(e) => {
+			Println("engine init failed: " + e.ToString())
+			return 1
+		}
+	}
+	let baseHashHex = U64ToHex(eng.WorldHash64())
+	if verifyGolden {
+		let hashPath = JoinPath(outDir, "world_hash.txt")
+		match fs.ReadBytes(hashPath) {
+			.Ok(bytes) => {
+				let expected = TrimAscii(String.FromBytes(bytes.AsSlice()))
+				if expected != baseHashHex {
+					Println("[FAIL] world_hash mismatch: got=" + baseHashHex + " expected=" + expected)
+					return 1
+				}
+				Println("[PASS] world_hash: " + baseHashHex)
+			}
+			.Err(e) => {
+				Println("[FAIL] missing " + hashPath + ": " + e.ToString())
+				return 1
+			}
+		}
+	} else {
+		_ = fs.WriteBytes(JoinPath(outDir, "world_hash.txt"), baseHashHex.Bytes())
+	}
+
+	let gzStats = eng.ComputeGzipSnapshotStats()
+	let rawBytes = gzStats.0
+	let gzBytes = gzStats.1
+
+	var renderer = match render3d.SoftRenderer3d.New(render3d.SoftRenderConfig{
+		width: w
+		height: h
+		enableShadows: true
+		shadowMapSize: 512
+		shadowBias: 0.012f32
+		shadowPcf3x3: false
+		enableBackfaceCull: true
+		enableFog: true
+		enableBilinear: false
+		maxTrianglesPerFrame: 250_000
+	}) {
+		.Ok(r) => r
+		.Err(e) => {
+			Println("renderer init failed: " + e.ToString())
+			return 1
+		}
+	}
+
+	var pixels: List[U32] = List[U32].WithCapacity(w * h)
+	var pi: I64 = 0
+	for pi < w * h {
+		pixels.Push(core.COLOR_SKY_ZENITH)
+		pi += 1
+	}
+	var guiCtx = gui.UiContext.New(core.HUD_WIDTH as F64, core.HUD_HEIGHT as F64)
+	var hudSurf = gui.SoftwareSurface.NewFilled(core.HUD_WIDTH, core.HUD_HEIGHT, gui.Color.Rgba(0u8, 0u8, 0u8, 0u8))
+	var fontCtx = core.HudFontState.New(voxel_craft.HudFontBytes())
+
+	// 1. Hero scenic diagonal overview showing biomes, lake, trees, snow ridge & brick/crystal arch
+	var allOk = true
+	eng.SetCameraPose(vecmath.Vec3.New(4.0, 26.5, 44.0), vecmath.Vec3.New(25.0, 12.0, 21.0))
+	if !RenderFrame(
+			var eng,
+			var renderer,
+			var guiCtx,
+			var hudSurf,
+			var fontCtx,
+			var pixels,
+			false,
+			JoinPath(goldenDir, "frame_00_overview.png"),
+			verifyGolden,
+			tolerance
+		) {
+		allOk = false
+	}
+
+	// 2. First-person raycast targeting the starter brick/crystal arch
+	let archX = core.WORLD_SIZE_X / 2
+	let archZ = core.WORLD_SIZE_Z / 2
+	let archTop = eng.world.TopSolidY(archX, archZ)
+	let eyeY = if archTop >= 0 {
+		(archTop - 1) as F64
+	} else {
+		15.0
+	}
+	eng.SetCameraPose(
+		vecmath.Vec3.New(archX as F64 - 4.2, eyeY + 0.8, archZ as F64 + 5.6),
+		vecmath.Vec3.New(archX as F64 + 0.5, eyeY - 0.3, archZ as F64 + 0.5)
+	)
+	if !RenderFrame(
+			var eng,
+			var renderer,
+			var guiCtx,
+			var hudSurf,
+			var fontCtx,
+			var pixels,
+			true,
+			JoinPath(goldenDir, "frame_01_raycast.png"),
+			verifyGolden,
+			tolerance
+		) {
+		allOk = false
+	}
+
+	// 3. After placing glowing cyan crystal blocks on the arch plaza
+	let baseY = eng.world.TopSolidY(archX + 1, archZ + 1)
+	if baseY >= 0 {
+		_ = eng.world.SetBlock(archX + 1, baseY + 1, archZ + 1, core.BLOCK_CRYSTAL)
+		_ = eng.world.SetBlock(archX - 1, baseY + 1, archZ + 1, core.BLOCK_BRICK)
+		_ = eng.world.SetBlock(archX - 1, baseY + 2, archZ + 1, core.BLOCK_CRYSTAL)
+		_ = eng.sceneBuilder.RebuildDirtyChunks(var eng.world)
+	}
+	eng.player.SelectSlot(6) // Highlight Brick slot
+	eng.RefreshCameraAndRaycast()
+	if !RenderFrame(
+			var eng,
+			var renderer,
+			var guiCtx,
+			var hudSurf,
+			var fontCtx,
+			var pixels,
+			true,
+			JoinPath(goldenDir, "frame_02_edited.png"),
+			verifyGolden,
+			tolerance
+		) {
+		allOk = false
+	}
+
+	// 4. Low-angle scenic view across the translucent water basin toward the forested ridge
+	eng.player.SelectSlot(7)
+	eng.SetCameraPose(vecmath.Vec3.New(6.0, 15.5, 42.0), vecmath.Vec3.New(24.0, 11.5, 22.0))
+	if !RenderFrame(
+			var eng,
+			var renderer,
+			var guiCtx,
+			var hudSurf,
+			var fontCtx,
+			var pixels,
+			false,
+			JoinPath(goldenDir, "frame_03_lake_ridge.png"),
+			verifyGolden,
+			tolerance
+		) {
+		allOk = false
+	}
+
+	if verifyGolden {
+		return if allOk { 0 } else { 1 }
+	}
+	if !allOk {
+		return 1
+	}
+
+	let gq = eng.sceneBuilder.totalGreedyQuads
+	let nq = eng.sceneBuilder.totalNaiveQuads
+	let redPct = eng.sceneBuilder.GreedyReductionPct()
+	let gzRatio = if rawBytes > 0 {
+		gzBytes as F64 / rawBytes as F64 * 100.0
+	} else {
+		0.0
+	}
+
+	let json = "{\n" + #"  "worldChunks": "# + eng.world.ChunkCount().ToString() + ",\n" +
+		#"  "greedyQuads": "# + gq.ToString() + ",\n" + #"  "naiveQuads": "# + nq.ToString() +
+		",\n" + #"  "greedyReductionPct": "# + redPct.ToString() + ",\n" + #"  "triangles": "# +
+		eng.sceneBuilder.totalTriangles.ToString() + ",\n" + #"  "gzipRawBytes": "# +
+		rawBytes.ToString() + ",\n" + #"  "gzipCompressedBytes": "# + gzBytes.ToString() + ",\n" +
+		#"  "gzipRatioPct": "# + gzRatio.ToString() + ",\n" + #"  "baseWorldHash64": ""# +
+		baseHashHex + "\",\n" + #"  "editCount": "# + eng.world.editCount.ToString() + "\n" + "}\n"
+	_ = fs.WriteBytes(JoinPath(outDir, "metrics.json"), json.Bytes())
+	Println("VoxelCraft headless done: greedy=" + gq.ToString() + " naive=" + nq.ToString() + " hash=" + baseHashHex)
+	0
+}

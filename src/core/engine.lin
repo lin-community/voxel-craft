@@ -1,0 +1,186 @@
+//! Unified Sans-IO `VoxelEngine` controller uniting multi-chunk terrain, Greedy Meshing,
+//! 3D DDA voxel raycast break/place, AABB player physics, gzip persistence, frustum culling,
+//! and HUD telemetry. Zero FFI / IO / raw pointers inside `src/core`.
+
+import core.math
+import render3d
+import vecmath
+
+/// Main simulation & scene state container for `voxel-craft`.
+pub struct VoxelEngine {
+	pub width: I64
+	pub height: I64
+	pub seed: U64
+	pub world: ChunkWorld
+	pub sceneBuilder: VoxelSceneBuilder
+	pub player: PlayerState
+	pub camera: render3d.Camera3d
+	pub targetHit: VoxelHit
+	pub backend: BackendKind
+	pub useCustomCamera: Bool
+	pub stepCount: U64
+	pub gzipRawBytes: I64
+	pub gzipCompressedBytes: I64
+}
+
+def VoxelEngine {
+	pub fun New(seed: U64, width: I64, height: I64) -> VoxelEngine ! VoxelError {
+		var world = GenerateVoxelWorld(WORLD_CHUNKS_X, WORLD_CHUNKS_Z, seed)
+		let builder = try VoxelSceneBuilder.New(var world)
+
+		// Spawn player near center meadow facing the starter brick/crystal arch & alpine ridge
+		let spawnX = 16.5
+		let spawnZ = 33.5
+		let topY = world.TopSolidY(spawnX as I64, spawnZ as I64)
+		let spawnY = if topY >= 0 { (topY + 1) as F64 } else { 15.0 }
+		let player = PlayerState.SpawnAt(spawnX, spawnY, spawnZ, 0.72, -0.22)
+		let camera = player.ToCamera(width, height)
+
+		var eng = VoxelEngine{
+			width: width
+			height: height
+			seed: seed
+			world: world
+			sceneBuilder: builder
+			player: player
+			camera: camera
+			targetHit: VoxelHit.Miss()
+			backend: .SoftRaster
+			useCustomCamera: false
+			stepCount: 0u64
+			gzipRawBytes: 0
+			gzipCompressedBytes: 0
+		}
+		eng.RefreshCameraAndRaycast()
+		.Ok(eng)
+	}
+
+	/// Sets an explicit scenic camera pose (used by headless golden frames & overview mode).
+	pub fun SetCameraPose(var self, eye: vecmath.Vec3, target: vecmath.Vec3) {
+		self.useCustomCamera = true
+		self.camera = render3d.Camera3d{
+			eye: eye
+			target: target
+			up: vecmath.Vec3.UnitY()
+			projection: .Perspective{
+				fovYRad: 1.0122909661567112 // ~58 deg
+				aspect: self.width as F64 / math.Max(self.height as F64, 1.0)
+				zNear: 0.2
+				zFar: 120.0
+			}
+		}
+		self.sceneBuilder.UpdateFrustumCulling(self.world, self.camera)
+		let dir = target.Sub(eye).Normalize()
+		self.targetHit = VoxelRaycast(self.world, vecmath.Ray3.New(eye, dir), MAX_RAYCAST_DIST)
+	}
+
+	/// Returns control to the first-person player camera.
+	pub fun UsePlayerCamera(var self) {
+		self.useCustomCamera = false
+		self.RefreshCameraAndRaycast()
+	}
+
+	pub fun RefreshCameraAndRaycast(var self) {
+		if !self.useCustomCamera {
+			self.camera = self.player.ToCamera(self.width, self.height)
+		}
+		self.sceneBuilder.UpdateFrustumCulling(self.world, self.camera)
+		let ray = if self.useCustomCamera {
+			vecmath.Ray3.New(self.camera.eye, self.camera.target.Sub(self.camera.eye).Normalize())
+		} else {
+			self.player.CenterRay()
+		}
+		self.targetHit = VoxelRaycast(self.world, ray, MAX_RAYCAST_DIST)
+	}
+
+	/// Advances one fixed simulation tick (`dtSec`) with normalized movement inputs.
+	pub fun Step(var self, moveFwd: F64, moveRight: F64, jump: Bool, dtSec: F64) -> Unit ! VoxelError {
+		self.player.StepPhysics(self.world, moveFwd, moveRight, jump, dtSec)
+		try self.sceneBuilder.RebuildDirtyChunks(var self.world)
+		self.RefreshCameraAndRaycast()
+		self.stepCount += 1u64
+		.Ok(.())
+	}
+
+	/// Breaks the currently targeted voxel block and triggers incremental chunk remeshing.
+	pub fun BreakBlock(var self) -> Bool ! VoxelError {
+		let changed = BreakTargetedBlock(var self.world, self.targetHit)
+		if changed {
+			try self.sceneBuilder.RebuildDirtyChunks(var self.world)
+			self.RefreshCameraAndRaycast()
+		}
+		.Ok(changed)
+	}
+
+	/// Places the currently selected hotbar block adjacent to the raycast hit normal.
+	pub fun PlaceBlock(var self) -> Bool ! VoxelError {
+		let blockId = self.player.SelectedBlockId()
+		let changed = PlaceTargetedBlock(var self.world, self.targetHit, blockId, self.player.Bounds())
+		if changed {
+			try self.sceneBuilder.RebuildDirtyChunks(var self.world)
+			self.RefreshCameraAndRaycast()
+		}
+		.Ok(changed)
+	}
+
+	/// Serializes and verifies every chunk through `gzip` compression & computes compression totals.
+	pub fun ComputeGzipSnapshotStats(var self) -> struct(I64, I64) {
+		let res = EncodeWorldChunksGzip(self.world)
+		self.gzipRawBytes = res.1
+		self.gzipCompressedBytes = res.2
+		.(res.1, res.2)
+	}
+
+	/// Builds screen-space wireframe edges for the currently targeted block.
+	pub fun CollectHighlightEdges(self) -> List[ScreenEdge2d] {
+		if !self.targetHit.hit {
+			return []
+		}
+		BuildBlockHighlightEdges(self.camera, self.targetHit.blockPos, self.width, self.height, COLOR_ACCENT_GLOW)
+	}
+
+	/// Builds the telemetry struct for HUD rendering and metrics export.
+	pub fun BuildMetrics(self, fps: F64) -> VoxelHudMetrics {
+		let px = math.Round(self.player.feetPos.x) as I64
+		let py = math.Round(self.player.feetPos.y) as I64
+		let pz = math.Round(self.player.feetPos.z) as I64
+		let tgtLabel = if self.targetHit.hit {
+			let bp = self.targetHit.blockPos
+			BlockName(self.targetHit.blockId) + " (" + bp.x.ToString() + "," + bp.y.ToString() +
+				"," + bp.z.ToString() + ")"
+		} else {
+			"none"
+		}
+		VoxelHudMetrics{
+			fps: fps
+			visibleChunks: self.sceneBuilder.visibleChunks
+			totalChunks: self.world.ChunkCount()
+			greedyQuads: self.sceneBuilder.totalGreedyQuads
+			naiveQuads: self.sceneBuilder.totalNaiveQuads
+			reductionPct: self.sceneBuilder.GreedyReductionPct()
+			triCount: self.sceneBuilder.totalTriangles
+			editCount: self.world.editCount
+			selectedSlot: self.player.selectedSlot
+			selectedBlockName: BlockName(self.player.SelectedBlockId())
+			targetHit: self.targetHit.hit
+			targetLabel: tgtLabel
+			backendLabel: self.backend.Label()
+			playerPosLabel: px.ToString() + "," + py.ToString() + "," + pz.ToString()
+		}
+	}
+
+	/// Deterministic 64-bit hash combining world voxel data + player quantized pose + step counter.
+	pub fun WorldHash64(self) -> U64 {
+		var h = self.world.Hash64()
+		let prime: U64 = 0x100000001B3u64
+		let qx = math.Round(self.player.feetPos.x * 1000.0) as I64 as U64
+		let qy = math.Round(self.player.feetPos.y * 1000.0) as I64 as U64
+		let qz = math.Round(self.player.feetPos.z * 1000.0) as I64 as U64
+		h = (h ^ qx) * prime
+		h = (h ^ qy) * prime
+		h = (h ^ qz) * prime
+		h = (h ^ self.stepCount) * prime
+		h = (h ^ (self.player.selectedSlot as U64)) * prime
+		h
+	}
+}

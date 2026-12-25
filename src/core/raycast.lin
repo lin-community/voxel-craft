@@ -1,0 +1,175 @@
+//! 3D DDA voxel raycast traversal (Amanatides & Woo) using `vecmath.Ray3`.
+//! Supports block highlighting, breaking (set Air), and placing adjacent to hit normal.
+
+import core.math
+import vecmath
+
+/// Result of a 3D DDA raycast against solid voxels in a `ChunkWorld`.
+pub struct VoxelHit {
+	pub hit: Bool
+	pub blockPos: VoxelPos
+	pub normal: VoxelPos
+	pub placePos: VoxelPos
+	pub blockId: U8
+	pub distance: F64
+}
+
+def VoxelHit {
+	pub fun Miss() -> VoxelHit {
+		VoxelHit{
+			hit: false
+			blockPos: VoxelPos.New(0, 0, 0)
+			normal: VoxelPos.New(0, 0, 0)
+			placePos: VoxelPos.New(0, 0, 0)
+			blockId: BLOCK_AIR
+			distance: 0.0
+		}
+	}
+}
+
+/// Casts `ray` up to `maxDist` world units through `world` using exact 3D DDA grid stepping.
+pub fun VoxelRaycast(world: ChunkWorld, ray: vecmath.Ray3, maxDist: F64) -> VoxelHit {
+	let dir = ray.dir.Normalize()
+	if dir.LenSq() <= 1e-12 || maxDist <= 0.0 {
+		return VoxelHit.Miss()
+	}
+	var vx = math.Floor(ray.origin.x) as I64
+	var vy = math.Floor(ray.origin.y) as I64
+	var vz = math.Floor(ray.origin.z) as I64
+
+	let stepX: I64 = if dir.x > 0.0 {
+		1
+	} else if dir.x < 0.0 {
+		-1
+	} else {
+		0
+	}
+	let stepY: I64 = if dir.y > 0.0 {
+		1
+	} else if dir.y < 0.0 {
+		-1
+	} else {
+		0
+	}
+	let stepZ: I64 = if dir.z > 0.0 {
+		1
+	} else if dir.z < 0.0 {
+		-1
+	} else {
+		0
+	}
+
+	let inf = 1e30
+	let tDeltaX = if stepX != 0 {
+		math.Abs(1.0 / dir.x)
+	} else {
+		inf
+	}
+	let tDeltaY = if stepY != 0 {
+		math.Abs(1.0 / dir.y)
+	} else {
+		inf
+	}
+	let tDeltaZ = if stepZ != 0 {
+		math.Abs(1.0 / dir.z)
+	} else {
+		inf
+	}
+
+	var tMaxX = if stepX > 0 {
+		((vx + 1) as F64 - ray.origin.x) * tDeltaX
+	} else if stepX < 0 {
+		(ray.origin.x - vx as F64) * tDeltaX
+	} else {
+		inf
+	}
+	var tMaxY = if stepY > 0 {
+		((vy + 1) as F64 - ray.origin.y) * tDeltaY
+	} else if stepY < 0 {
+		(ray.origin.y - vy as F64) * tDeltaY
+	} else {
+		inf
+	}
+	var tMaxZ = if stepZ > 0 {
+		((vz + 1) as F64 - ray.origin.z) * tDeltaZ
+	} else if stepZ < 0 {
+		(ray.origin.z - vz as F64) * tDeltaZ
+	} else {
+		inf
+	}
+
+	var nx: I64 = 0
+	var ny: I64 = 0
+	var nz: I64 = 0
+	var dist: F64 = 0.0
+	var iter: I64 = 0
+	let maxIter = (maxDist * 3.0) as I64 + 16
+
+	for dist <= maxDist && iter < maxIter {
+		let bId = world.GetBlock(vx, vy, vz)
+		if IsSolidBlock(bId) {
+			return VoxelHit{
+				hit: true
+				blockPos: VoxelPos.New(vx, vy, vz)
+				normal: VoxelPos.New(nx, ny, nz)
+				placePos: VoxelPos.New(vx + nx, vy + ny, vz + nz)
+				blockId: bId
+				distance: dist
+			}
+		}
+		if tMaxX <= tMaxY && tMaxX <= tMaxZ {
+			vx += stepX
+			dist = tMaxX
+			tMaxX += tDeltaX
+			nx = -stepX
+			ny = 0
+			nz = 0
+		} else if tMaxY <= tMaxZ {
+			vy += stepY
+			dist = tMaxY
+			tMaxY += tDeltaY
+			nx = 0
+			ny = -stepY
+			nz = 0
+		} else {
+			vz += stepZ
+			dist = tMaxZ
+			tMaxZ += tDeltaZ
+			nx = 0
+			ny = 0
+			nz = -stepZ
+		}
+		iter += 1
+	}
+	VoxelHit.Miss()
+}
+
+/// Breaks the targeted solid block (sets it to Air). Returns `true` if world changed.
+pub fun BreakTargetedBlock(var world: ChunkWorld, hit: VoxelHit) -> Bool {
+	if !hit.hit {
+		return false
+	}
+	world.SetBlock(hit.blockPos.x, hit.blockPos.y, hit.blockPos.z, BLOCK_AIR)
+}
+
+/// Places `blockId` adjacent to `hit` if valid and not overlapping `playerBox`.
+pub fun PlaceTargetedBlock(var world: ChunkWorld, hit: VoxelHit, blockId: U8, playerBox: vecmath.Aabb3) -> Bool {
+	if !hit.hit || blockId == BLOCK_AIR {
+		return false
+	}
+	let pp = hit.placePos
+	if !world.InWorldBounds(pp.x, pp.y, pp.z) {
+		return false
+	}
+	if IsSolidBlock(world.GetBlock(pp.x, pp.y, pp.z)) {
+		return false
+	}
+	let blockBox = vecmath.Aabb3.New(
+		vecmath.Vec3.New(pp.x as F64, pp.y as F64, pp.z as F64),
+		vecmath.Vec3.New((pp.x + 1) as F64, (pp.y + 1) as F64, (pp.z + 1) as F64)
+	)
+	if blockBox.Intersects(playerBox) {
+		return false
+	}
+	world.SetBlock(pp.x, pp.y, pp.z, blockId)
+}

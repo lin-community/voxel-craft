@@ -1,0 +1,470 @@
+//! Headless `cmd/desktop` unit tests verifying `Window.OpenMock`, event pump,
+//! `PresentRgbaU32`, `GlRenderState`, `Mat4.Perspective` `[-1, 1]` check,
+//! Mock GL chunk `GlMesh` upload / incremental rebuild / GL33 draw submission /
+//! zero-leak destroy, and graceful OpenGL-unavailable fallback (ZERO GPU/display required).
+
+@file:When(BuildTarget.IS_TEST)
+
+import core.ffi
+import gfx_ffi
+import render3d
+import std.testing
+import vecmath
+import voxel_craft.core
+import window
+
+// SAFETY: single-threaded unit test mock GL dispatch state reset per test.
+unsafe var gVcNextId: U32 = 1u32
+// SAFETY: single-threaded unit test mock GL counters.
+unsafe var gVcGenShader: I64 = 0
+// SAFETY: single-threaded unit test mock GL counters.
+unsafe var gVcDelShader: I64 = 0
+// SAFETY: single-threaded unit test mock GL counters.
+unsafe var gVcGenProg: I64 = 0
+// SAFETY: single-threaded unit test mock GL counters.
+unsafe var gVcDelProg: I64 = 0
+// SAFETY: single-threaded unit test mock GL counters.
+unsafe var gVcGenVao: I64 = 0
+// SAFETY: single-threaded unit test mock GL counters.
+unsafe var gVcDelVao: I64 = 0
+// SAFETY: single-threaded unit test mock GL counters.
+unsafe var gVcGenBuf: I64 = 0
+// SAFETY: single-threaded unit test mock GL counters.
+unsafe var gVcDelBuf: I64 = 0
+// SAFETY: single-threaded unit test mock GL counters.
+unsafe var gVcDrawCalls: I64 = 0
+// SAFETY: single-threaded unit test mock GL counters.
+unsafe var gVcClearCalls: I64 = 0
+// SAFETY: single-threaded unit test mock GL counters.
+unsafe var gVcUniformCalls: I64 = 0
+// SAFETY: single-threaded unit test mock GL flag for shader compile failure injection.
+unsafe var gVcCompileOk: I32 = 1 as I32
+// SAFETY: single-threaded unit test mock GL blend/depth tracking.
+unsafe var gVcSawOpaquePass: Bool = false
+// SAFETY: single-threaded unit test mock GL blend/depth tracking.
+unsafe var gVcSawTransparentPass: Bool = false
+
+fun VcResetMockGl() {
+	// SAFETY: single-threaded test helper resetting mock globals.
+	unsafe {
+		gVcNextId = 1u32
+		gVcGenShader = 0
+		gVcDelShader = 0
+		gVcGenProg = 0
+		gVcDelProg = 0
+		gVcGenVao = 0
+		gVcDelVao = 0
+		gVcGenBuf = 0
+		gVcDelBuf = 0
+		gVcDrawCalls = 0
+		gVcClearCalls = 0
+		gVcUniformCalls = 0
+		gVcCompileOk = 1 as I32
+		gVcSawOpaquePass = false
+		gVcSawTransparentPass = false
+	}
+}
+
+fun VcGetError() -> U32 {
+	gfx_ffi.GL_NO_ERROR
+}
+
+fun VcViewport(_x: I32, _y: I32, _w: I32, _h: I32) {}
+
+fun VcClearColor(_r: F32, _g: F32, _b: F32, _a: F32) {}
+
+fun VcClear(_mask: U32) {
+	// SAFETY: single-threaded mock callback.
+	unsafe {
+		gVcClearCalls += 1
+	}
+}
+
+fun VcEnable(cap: U32) {
+	// SAFETY: single-threaded mock callback.
+	unsafe {
+		if cap == gfx_ffi.GL_BLEND {
+			gVcSawTransparentPass = true
+		}
+	}
+}
+
+fun VcDisable(cap: U32) {
+	// SAFETY: single-threaded mock callback.
+	unsafe {
+		if cap == gfx_ffi.GL_BLEND {
+			gVcSawOpaquePass = true
+		}
+	}
+}
+
+fun VcBlendFunc(_s: U32, _d: U32) {}
+
+fun VcCullFace(_m: U32) {}
+
+fun VcFrontFace(_m: U32) {}
+
+fun VcDepthFunc(_f: U32) {}
+
+fun VcDepthMask(_f: U8) {}
+
+fun VcGenBuffers(_n: I32, out: *U32) {
+	// SAFETY: single-threaded mock callback writing count=1 output ID.
+	unsafe {
+		*out = gVcNextId
+		gVcNextId += 1u32
+		gVcGenBuf += 1
+	}
+}
+
+fun VcDeleteBuffers(_n: I32, _ids: *U32) {
+	// SAFETY: single-threaded mock callback.
+	unsafe {
+		gVcDelBuf += 1
+	}
+}
+
+fun VcBindBuffer(_t: U32, _id: U32) {}
+
+fun VcBufferData(_t: U32, _sz: ISize, _d: ?*ffi.CVoid, _u: U32) {}
+
+fun VcGenVertexArrays(_n: I32, out: *U32) {
+	// SAFETY: single-threaded mock callback writing count=1 output ID.
+	unsafe {
+		*out = gVcNextId
+		gVcNextId += 1u32
+		gVcGenVao += 1
+	}
+}
+
+fun VcDeleteVertexArrays(_n: I32, _ids: *U32) {
+	// SAFETY: single-threaded mock callback.
+	unsafe {
+		gVcDelVao += 1
+	}
+}
+
+fun VcBindVertexArray(_id: U32) {}
+
+fun VcEnableVertexAttribArray(_i: U32) {}
+
+fun VcVertexAttribPointer(_i: U32, _s: I32, _t: U32, _n: U8, _st: I32, _off: USize) {}
+
+fun VcCreateShader(_t: U32) -> U32 {
+	// SAFETY: single-threaded mock callback.
+	unsafe {
+		let id = gVcNextId
+		gVcNextId += 1u32
+		gVcGenShader += 1
+		id
+	}
+}
+
+fun VcShaderSource(_s: U32, _c: I32, _str: *USize, _len: ?*I32) {}
+
+fun VcCompileShader(_s: U32) {}
+
+fun VcGetShaderiv(_s: U32, pname: U32, out: *I32) {
+	// SAFETY: single-threaded mock callback writing output slot.
+	unsafe {
+		*out = if pname == gfx_ffi.GL_COMPILE_STATUS {
+			gVcCompileOk
+		} else {
+			0 as I32
+		}
+	}
+}
+
+fun VcGetShaderInfoLog(_s: U32, _sz: I32, outLen: ?*I32, _buf: *U8) {
+	if let .Some(p) = outLen {
+		// SAFETY: single-threaded mock callback writing non-null outLen.
+		unsafe {
+			*p = 0 as I32
+		}
+	}
+}
+
+fun VcDeleteShader(_s: U32) {
+	// SAFETY: single-threaded mock callback.
+	unsafe {
+		gVcDelShader += 1
+	}
+}
+
+fun VcCreateProgram() -> U32 {
+	// SAFETY: single-threaded mock callback.
+	unsafe {
+		let id = gVcNextId
+		gVcNextId += 1u32
+		gVcGenProg += 1
+		id
+	}
+}
+
+fun VcAttachShader(_p: U32, _s: U32) {}
+
+fun VcDetachShader(_p: U32, _s: U32) {}
+
+fun VcLinkProgram(_p: U32) {}
+
+fun VcGetProgramiv(_p: U32, pname: U32, out: *I32) {
+	// SAFETY: single-threaded mock callback writing output slot.
+	unsafe {
+		*out = if pname == gfx_ffi.GL_LINK_STATUS {
+			1 as I32
+		} else {
+			0 as I32
+		}
+	}
+}
+
+fun VcUseProgram(_p: U32) {}
+
+fun VcDeleteProgram(_p: U32) {
+	// SAFETY: single-threaded mock callback.
+	unsafe {
+		gVcDelProg += 1
+	}
+}
+
+fun VcGetUniformLocation(_p: U32, _name: *U8) -> I32 {
+	1 as I32
+}
+
+fun VcUniform3f(_loc: I32, _x: F32, _y: F32, _z: F32) {
+	// SAFETY: single-threaded mock callback.
+	unsafe {
+		gVcUniformCalls += 1
+	}
+}
+
+fun VcUniform4f(_loc: I32, _x: F32, _y: F32, _z: F32, _w: F32) {
+	// SAFETY: single-threaded mock callback.
+	unsafe {
+		gVcUniformCalls += 1
+	}
+}
+
+fun VcUniformMatrix4fv(_loc: I32, _c: I32, _tr: U8, _vals: *F32) {
+	// SAFETY: single-threaded mock callback.
+	unsafe {
+		gVcUniformCalls += 1
+	}
+}
+
+fun VcDrawElements(_mode: U32, _count: I32, _typ: U32, _off: USize) {
+	// SAFETY: single-threaded mock callback.
+	unsafe {
+		gVcDrawCalls += 1
+	}
+}
+
+fun NewVcMockGlApi() -> gfx_ffi.GlApi {
+	var api = gfx_ffi.GlApi.Empty()
+	api.glGetError = .Some(ffi.CFunc.Of(VcGetError))
+	api.glViewport = .Some(ffi.CFunc.Of(VcViewport))
+	api.glClearColor = .Some(ffi.CFunc.Of(VcClearColor))
+	api.glClear = .Some(ffi.CFunc.Of(VcClear))
+	api.glEnable = .Some(ffi.CFunc.Of(VcEnable))
+	api.glDisable = .Some(ffi.CFunc.Of(VcDisable))
+	api.glBlendFunc = .Some(ffi.CFunc.Of(VcBlendFunc))
+	api.glCullFace = .Some(ffi.CFunc.Of(VcCullFace))
+	api.glFrontFace = .Some(ffi.CFunc.Of(VcFrontFace))
+	api.glDepthFunc = .Some(ffi.CFunc.Of(VcDepthFunc))
+	api.glDepthMask = .Some(ffi.CFunc.Of(VcDepthMask))
+	api.glGenBuffers = .Some(ffi.CFunc.Of(VcGenBuffers))
+	api.glDeleteBuffers = .Some(ffi.CFunc.Of(VcDeleteBuffers))
+	api.glBindBuffer = .Some(ffi.CFunc.Of(VcBindBuffer))
+	api.glBufferData = .Some(ffi.CFunc.Of(VcBufferData))
+	api.glGenVertexArrays = .Some(ffi.CFunc.Of(VcGenVertexArrays))
+	api.glDeleteVertexArrays = .Some(ffi.CFunc.Of(VcDeleteVertexArrays))
+	api.glBindVertexArray = .Some(ffi.CFunc.Of(VcBindVertexArray))
+	api.glEnableVertexAttribArray = .Some(ffi.CFunc.Of(VcEnableVertexAttribArray))
+	api.glVertexAttribPointer = .Some(ffi.CFunc.Of(VcVertexAttribPointer))
+	api.glCreateShader = .Some(ffi.CFunc.Of(VcCreateShader))
+	api.glShaderSource = .Some(ffi.CFunc.Of(VcShaderSource))
+	api.glCompileShader = .Some(ffi.CFunc.Of(VcCompileShader))
+	api.glGetShaderiv = .Some(ffi.CFunc.Of(VcGetShaderiv))
+	api.glGetShaderInfoLog = .Some(ffi.CFunc.Of(VcGetShaderInfoLog))
+	api.glDeleteShader = .Some(ffi.CFunc.Of(VcDeleteShader))
+	api.glCreateProgram = .Some(ffi.CFunc.Of(VcCreateProgram))
+	api.glAttachShader = .Some(ffi.CFunc.Of(VcAttachShader))
+	api.glDetachShader = .Some(ffi.CFunc.Of(VcDetachShader))
+	api.glLinkProgram = .Some(ffi.CFunc.Of(VcLinkProgram))
+	api.glGetProgramiv = .Some(ffi.CFunc.Of(VcGetProgramiv))
+	api.glUseProgram = .Some(ffi.CFunc.Of(VcUseProgram))
+	api.glDeleteProgram = .Some(ffi.CFunc.Of(VcDeleteProgram))
+	api.glGetUniformLocation = .Some(ffi.CFunc.Of(VcGetUniformLocation))
+	api.glUniform3f = .Some(ffi.CFunc.Of(VcUniform3f))
+	api.glUniform4f = .Some(ffi.CFunc.Of(VcUniform4f))
+	api.glUniformMatrix4fv = .Some(ffi.CFunc.Of(VcUniformMatrix4fv))
+	api.glDrawElements = .Some(ffi.CFunc.Of(VcDrawElements))
+	api
+}
+
+@Test
+fun TestMockWindowLifecycleAndPresent(t: ^testing.Test) {
+	let cfg = window.WindowConfig{ title: "VoxelCraft Mock"; width: 640 as I32; height: 360 as I32 }
+	var win = match window.Window.OpenMock(cfg) {
+		.Ok(w) => w
+		.Err(e) => {
+			t.Fail("OpenMock failed: " + e.ToString())
+			return
+		}
+	}
+	t.Assert(win.ScaleFactor() > 0.0)
+	_ = win.InjectMockEvent(.KeyDown{ key: .W; repeat: false })
+	_ = win.InjectMockEvent(.KeyDown{ key: .Escape; repeat: false })
+	match win.PollEvents() {
+		.Ok(evs) => {
+			t.Equal(evs.Len(), 2)
+		}
+		.Err(e) => {
+			t.Fail("PollEvents failed: " + e.ToString())
+		}
+	}
+	var px: List[U32] = List[U32].WithCapacity(64 * 36)
+	var i: I64 = 0
+	for i < 64 * 36 {
+		px.Push(0x0B1220FFu32)
+		i += 1
+	}
+	match win.PresentRgbaU32(px.AsSlice(), 64 as I32, 36 as I32) {
+		.Ok(_) => {}
+		.Err(e) => {
+			t.Fail("PresentRgbaU32 failed: " + e.ToString())
+		}
+	}
+	t.Equal(win.MockPresentCount(), 1)
+	win.Close()
+	t.Assert(win.IsClosed())
+}
+
+@Test
+fun TestGlBackendPerspectiveAndFallback(t: ^testing.Test) {
+	let cam = render3d.Camera3d{
+		eye: vecmath.Vec3.New(0.0, 12.0, 20.0)
+		target: vecmath.Vec3.New(0.0, 10.0, 0.0)
+		up: vecmath.Vec3.UnitY()
+		projection: .Perspective{
+			fovYRad: 1.0471975511965976
+			aspect: 16.0 / 9.0
+			zNear: 0.25
+			zFar: 120.0
+		}
+	}
+	let vpGl = GlBackendState.BuildGlViewProj(cam)
+	let pNear = cam.eye.Add(cam.target.Sub(cam.eye).Normalize().Scale(0.25))
+	let cNear = vpGl.MulVec4(vecmath.Vec4.New(pNear.x, pNear.y, pNear.z, 1.0))
+	let ndcZNear = cNear.z / cNear.w
+	t.Assert(ndcZNear > -1.01 && ndcZNear < -0.99)
+
+	let states = MakeVoxelGlStates()
+	let opaque = states.0
+	let overlay = states.1
+	t.Assert(opaque.depthTest)
+	t.Assert(opaque.frontFaceCcw)
+	t.Assert(!overlay.depthTest)
+	t.Assert(FALLBACK_MSG == "[fallback] OpenGL unavailable, using SoftRenderer3d")
+	t.Assert(GlBackendKindLabel(false) == "SoftRaster")
+	t.Assert(GlBackendKindLabel(true) == "OpenGL 3.3")
+}
+
+@Test
+fun TestGlChunkUploadIncrementalRebuildAndDraw(t: ^testing.Test) {
+	VcResetMockGl()
+	let api = NewVcMockGlApi()
+
+	var world = core.ChunkWorld.New(2, 1)
+	_ = world.SetBlock(4, 5, 4, core.BLOCK_STONE)
+	_ = world.SetBlock(5, 5, 4, core.BLOCK_WATER)
+	_ = world.SetBlock(20, 5, 4, core.BLOCK_CRYSTAL)
+	var builder = match core.VoxelSceneBuilder.New(var world) {
+		.Ok(b) => b
+		.Err(e) => {
+			t.Fail("scene builder init failed: " + e.ToString())
+			return
+		}
+	}
+
+	var gl = GlBackendState.TryInit(api)
+	t.Assert(gl.available)
+	t.Assert(!gl.usedFallback)
+
+	// Initial upload of both chunks
+	match gl.SyncChangedChunks(builder.scene, builder.slots.AsSlice()) {
+		.Ok(_) => {}
+		.Err(e) => t.Fail("initial SyncChangedChunks failed: " + e.message)
+	}
+	t.Equal(gl.uploadCount, 2)
+	let uploadsAfterInit = gl.uploadCount
+
+	// Unchanged sync must skip clean chunks
+	match gl.SyncChangedChunks(builder.scene, builder.slots.AsSlice()) {
+		.Ok(_) => {}
+		.Err(e) => t.Fail("noop SyncChangedChunks failed: " + e.message)
+	}
+	t.Equal(gl.uploadCount, uploadsAfterInit)
+
+	// Draw frame submits opaque + transparent passes
+	let cam = render3d.Camera3d{
+		eye: vecmath.Vec3.New(16.0, 14.0, 22.0)
+		target: vecmath.Vec3.New(10.0, 5.0, 4.0)
+		up: vecmath.Vec3.UnitY()
+		projection: .Perspective{
+			fovYRad: 1.0
+			aspect: 16.0 / 9.0
+			zNear: 0.2
+			zFar: 120.0
+		}
+	}
+	match gl.DrawScene(builder.scene, cam, 1280 as I32, 720 as I32) {
+		.Ok(_) => {}
+		.Err(e) => t.Fail("DrawScene failed: " + e.message)
+	}
+	t.Assert(gl.drawCallCount >= 3)
+	// SAFETY: single-threaded unit test checking mock GL counters.
+	unsafe {
+		t.Equal(gVcClearCalls, 1)
+		t.Equal(gVcDrawCalls, gl.drawCallCount)
+		t.Assert(gVcSawOpaquePass)
+		t.Assert(gVcSawTransparentPass)
+		t.Assert(gVcUniformCalls >= 5)
+	}
+
+	// Single-block edit in chunk 0 triggers incremental rebuild of ONLY chunk 0
+	_ = world.SetBlock(6, 5, 4, core.BLOCK_BRICK)
+	_ = builder.RebuildDirtyChunks(var world)
+	match gl.SyncChangedChunks(builder.scene, builder.slots.AsSlice()) {
+		.Ok(_) => {}
+		.Err(e) => t.Fail("incremental SyncChangedChunks failed: " + e.message)
+	}
+	t.Equal(gl.uploadCount, uploadsAfterInit + 1)
+
+	// Destroy must release every shader/program/VAO/buffer handle (zero leak)
+	gl.Destroy()
+	t.Assert(!gl.available)
+	// SAFETY: single-threaded unit test checking mock GL counters.
+	unsafe {
+		t.Equal(gVcGenShader, gVcDelShader)
+		t.Equal(gVcGenProg, gVcDelProg)
+		t.Equal(gVcGenVao, gVcDelVao)
+		t.Equal(gVcGenBuf, gVcDelBuf)
+	}
+
+	// Shader compile failure falls back cleanly with zero leaked handles
+	VcResetMockGl()
+	// SAFETY: single-threaded unit test injecting compile failure.
+	unsafe {
+		gVcCompileOk = 0 as I32
+	}
+	var badGl = GlBackendState.TryInit(api)
+	t.Assert(!badGl.available)
+	t.Assert(badGl.usedFallback)
+	// SAFETY: single-threaded unit test checking mock GL counters.
+	unsafe {
+		t.Equal(gVcGenShader, gVcDelShader)
+		t.Equal(gVcGenProg, gVcDelProg)
+	}
+	badGl.Destroy()
+}

@@ -1,0 +1,96 @@
+//! Representative `@Bench` suite for `voxel-craft` (with `b.Keep` anti-DCE).
+//! NOTE: Do NOT execute during parallel wave coding; run serially on idle host.
+
+@file:When(BuildTarget.IS_TEST)
+
+import render3d
+import std.testing
+import vecmath
+import voxel_craft.core
+
+struct MeshBenchBox {
+	world: core.ChunkWorld
+	faces: List[core.UnitFaceKey]
+	ws: ^core.MesherWorkspace
+}
+
+struct RenderBenchBox {
+	eng: core.VoxelEngine
+	renderer: render3d.SoftRenderer3d
+	px: List[U32]
+}
+
+@Bench
+fun BenchGreedyMeshing3x3Chunks(b: ^testing.Bench) {
+	let world = core.GenerateVoxelWorld(core.WORLD_CHUNKS_X, core.WORLD_CHUNKS_Z, core.WORLD_SEED)
+	let st = box MeshBenchBox{ world: world; faces: []; ws: core.MesherWorkspace.New() }
+	b.Iter(() => {
+		var totalQuads: I64 = 0
+		var totalVerts: I64 = 0
+		var ci: I64 = 0
+		for ci < st.world.ChunkCount() {
+			let ch = st.world.chunks[ci]
+			let stats = core.BuildChunkMeshesGreedyInto(st.world, ch.coord.cx, ch.coord.cz, false, var st.faces, st.ws)
+			totalQuads += stats.quadCount
+			totalVerts += stats.vertexCount
+			ci += 1
+		}
+		b.Keep(totalQuads + totalVerts)
+	})
+}
+
+@Bench
+fun BenchSoftRender640x360Shadowed(b: ^testing.Bench) {
+	var eng = match core.VoxelEngine.New(core.WORLD_SEED, core.SOFT_WIDTH, core.SOFT_HEIGHT) {
+		.Ok(e) => e
+		.Err(_) => return
+	}
+	eng.SetCameraPose(vecmath.Vec3.New(4.0, 26.5, 44.0), vecmath.Vec3.New(25.0, 12.0, 21.0))
+	let renderer = match render3d.SoftRenderer3d.New(render3d.SoftRenderConfig{
+		width: core.SOFT_WIDTH
+		height: core.SOFT_HEIGHT
+		enableShadows: true
+		shadowMapSize: 512
+		shadowBias: 0.012f32
+		shadowPcf3x3: false
+		enableBackfaceCull: true
+		enableFog: true
+		enableBilinear: false
+		maxTrianglesPerFrame: 250_000
+	}) {
+		.Ok(r) => r
+		.Err(_) => return
+	}
+	var px: List[U32] = List[U32].WithCapacity(core.SOFT_WIDTH * core.SOFT_HEIGHT)
+	var k: I64 = 0
+	for k < core.SOFT_WIDTH * core.SOFT_HEIGHT {
+		px.Push(core.COLOR_SKY_ZENITH)
+		k += 1
+	}
+	let st = box RenderBenchBox{ eng: eng; renderer: renderer; px: px }
+	b.Iter(() => {
+		_ = RenderSoftSceneInto(
+			var st.renderer,
+			var st.eng.sceneBuilder.scene,
+			st.eng.camera,
+			var st.px,
+			core.SOFT_WIDTH,
+			core.SOFT_HEIGHT
+		)
+		b.Keep(st.px[core.SOFT_WIDTH * core.SOFT_HEIGHT / 2])
+	})
+}
+
+@Bench
+fun BenchGzipChunkRoundTrip(b: ^testing.Bench) {
+	let world = core.GenerateVoxelWorld(core.WORLD_CHUNKS_X, core.WORLD_CHUNKS_Z, core.WORLD_SEED)
+	let ch = world.chunks[4]
+	b.Iter(() => {
+		let compressed = core.EncodeChunkGzip(ch)
+		let decoded = match core.DecodeChunkGzip(compressed) {
+			.Ok(c) => c.blocks.Len()
+			.Err(_) => 0
+		}
+		b.Keep(compressed.Len() + decoded)
+	})
+}

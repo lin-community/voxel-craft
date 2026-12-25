@@ -1,0 +1,157 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+env:
+  LIN_VERSION: "0.21.3"
+
+jobs:
+  verify:
+    name: Verify (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Lin 0.21.3 (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          LIN_NO_MODIFY_PATH=1 LIN_VERSION="$LIN_VERSION" curl -fsSL https://linlang-dev.github.io/lin/install.sh | sh
+          echo "$HOME/.lin/bin" >> "$GITHUB_PATH"
+          echo "LIN_HOME=$HOME/.lin" >> "$GITHUB_ENV"
+
+      - name: Install Lin 0.21.3 (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $env:LIN_NO_MODIFY_PATH = "1"
+          $env:LIN_VERSION = "${{ env.LIN_VERSION }}"
+          irm https://linlang-dev.github.io/lin/install.ps1 | iex
+          "$HOME\.lin\bin" | Out-File -FilePath $env.GITHUB_PATH -Encoding utf8 -Append
+          "LIN_HOME=$HOME\.lin" | Out-File -FilePath $env.GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Verify toolchain
+        run: lin --version
+
+      - name: Fetch pure dependencies
+        run: lin fetch .
+
+      - name: Format check
+        run: lin fmt --check .
+
+      - name: Type check (Linux, #91 single retry SOP)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          if ! lin check --deny-warnings .; then
+            echo "[RETRY-91] retrying lin check once due to linlang-dev/lin#91"
+            lin check --deny-warnings .
+          fi
+
+      - name: Type check (Windows, #91 single retry SOP)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          lin check --deny-warnings .
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host "[RETRY-91] retrying lin check once due to linlang-dev/lin#91"
+            lin check --deny-warnings .
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+
+      - name: Run unit tests (Linux, #91 single retry SOP)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          if ! lin test --no-cache -v .; then
+            echo "[RETRY-91] retrying lin test once due to linlang-dev/lin#91"
+            lin test --no-cache -v .
+          fi
+
+      - name: Run unit tests (Windows, #91 single retry SOP)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          lin test --no-cache -v .
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host "[RETRY-91] retrying lin test once due to linlang-dev/lin#91"
+            lin test --no-cache -v .
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+
+      - name: Race detector tests (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          if ! lin test --no-cache --race -v .; then
+            echo "[RETRY-91] retrying lin test --race once due to linlang-dev/lin#91"
+            lin test --no-cache --race -v .
+          fi
+
+      - name: Verify cmd/desktop (Linux, #91 single retry SOP)
+        if: runner.os == 'Linux'
+        shell: bash
+        working-directory: cmd/desktop
+        run: |
+          lin fetch .
+          if ! lin check --deny-warnings .; then
+            echo "[RETRY-91] retrying cmd/desktop lin check once due to linlang-dev/lin#91"
+            lin check --deny-warnings .
+          fi
+          if ! lin test --no-cache -v .; then
+            echo "[RETRY-91] retrying cmd/desktop lin test once due to linlang-dev/lin#91"
+            lin test --no-cache -v .
+          fi
+
+      - name: Verify cmd/desktop (Windows, #91 single retry SOP)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        working-directory: cmd/desktop
+        run: |
+          lin fetch .
+          lin check --deny-warnings .
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host "[RETRY-91] retrying cmd/desktop lin check once due to linlang-dev/lin#91"
+            lin check --deny-warnings .
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          lin test --no-cache -v .
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host "[RETRY-91] retrying cmd/desktop lin test once due to linlang-dev/lin#91"
+            lin test --no-cache -v .
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+
+      - name: Build WASM target (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: lin build src/client --target wasm32-none -o web/site/build/engine.wasm
+
+      - name: Pure-core boundary & hygiene scan
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          if grep -RInE '(/Use[r]s/|/ho[m]e/)' . --exclude-dir=.github --exclude-dir=.lin --exclude-dir=.git; then
+            echo "forbidden local path found" >&2
+            exit 1
+          fi
+          if grep -RInE '^\s*path\s*=' lin.toml lin.lock 2>/dev/null; then
+            echo "root manifest/lockfile must not contain path dependencies" >&2
+            exit 1
+          fi
+          if grep -RInE 'std\.ffi|core\.ffi|@Extern|@Link|\bunsafe\b|std\.process|\bcurl\b|\bstty\b' src/core --include='*.lin'; then
+            echo "src/core violates pure-Lin boundary" >&2
+            exit 1
+          fi

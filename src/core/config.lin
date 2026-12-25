@@ -1,0 +1,280 @@
+//! Core constants, block definitions, `Lin Cyan Editorial` / MidnightDark palette tokens,
+//! and structured error types for `voxel-craft`. 100% pure Lin.
+
+// --- Logical resolution, timing, and world geometry constants ---
+pub const SOFT_WIDTH: I64 = 640
+pub const SOFT_HEIGHT: I64 = 360
+pub const GL_WIDTH: I64 = 1280
+pub const GL_HEIGHT: I64 = 720
+pub const HUD_WIDTH: I64 = 248
+pub const HUD_HEIGHT: I64 = 116
+pub const FIXED_DT_SEC: F64 = 1.0 / 60.0
+
+pub const CHUNK_X: I64 = 16
+pub const CHUNK_Y: I64 = 32
+pub const CHUNK_Z: I64 = 16
+pub const CHUNK_VOLUME: I64 = 16 * 32 * 16
+
+pub const WORLD_CHUNKS_X: I64 = 3
+pub const WORLD_CHUNKS_Z: I64 = 3
+pub const WORLD_SIZE_X: I64 = 3 * 16
+pub const WORLD_SIZE_Y: I64 = 32
+pub const WORLD_SIZE_Z: I64 = 3 * 16
+
+pub const SEA_LEVEL: I64 = 11
+pub const WORLD_SEED: U64 = 0x564F58454C323036u64
+
+pub const HOTBAR_SLOT_COUNT: I64 = 8
+pub const MAX_RAYCAST_DIST: F64 = 9.5
+
+// --- MidnightDark / Lin Cyan Editorial tokens (`RGBA8888`, straight alpha) ---
+pub const COLOR_BG_VOID: U32 = 0x0B1220FFu32
+pub const COLOR_SKY_ZENITH: U32 = 0x162E4DFFu32
+pub const COLOR_SURFACE_PANEL: U32 = 0x0F172AD8u32
+pub const COLOR_SURFACE_SOLID: U32 = 0x0F172AFFu32
+pub const COLOR_BORDER_GRID: U32 = 0x1E293BFFu32
+pub const COLOR_PRIMARY_CYAN: U32 = 0x38BDF8FFu32
+pub const COLOR_ACCENT_GLOW: U32 = 0x22D3EEFFu32
+pub const COLOR_TEXT_PRIMARY: U32 = 0xF1F5F9FFu32
+pub const COLOR_TEXT_MUTED: U32 = 0x94A3B8FFu32
+pub const COLOR_HEALTHY: U32 = 0x34D399FFu32
+pub const COLOR_WARN: U32 = 0xFBBF24FFu32
+pub const COLOR_DANGER: U32 = 0xFB7185FFu32
+
+/// Integer voxel block IDs stored as `U8` in chunk arrays.
+pub const BLOCK_AIR: U8 = 0u8
+pub const BLOCK_GRASS: U8 = 1u8
+pub const BLOCK_DIRT: U8 = 2u8
+pub const BLOCK_STONE: U8 = 3u8
+pub const BLOCK_SAND: U8 = 4u8
+pub const BLOCK_SNOW: U8 = 5u8
+pub const BLOCK_WOOD: U8 = 6u8
+pub const BLOCK_LEAVES: U8 = 7u8
+pub const BLOCK_WATER: U8 = 8u8
+pub const BLOCK_CRYSTAL: U8 = 9u8
+pub const BLOCK_BRICK: U8 = 10u8
+pub const BLOCK_COBBLE: U8 = 11u8
+
+/// Distinct material indices used by the chunk mesher and `render3d.Scene3d`.
+/// Splitting grass top/side allows crisp pixel-art grass caps while keeping greedy merging intact.
+pub const MAT_GRASS_TOP: I32 = 0
+pub const MAT_GRASS_SIDE: I32 = 1
+pub const MAT_DIRT: I32 = 2
+pub const MAT_STONE: I32 = 3
+pub const MAT_SAND: I32 = 4
+pub const MAT_SNOW: I32 = 5
+pub const MAT_WOOD_SIDE: I32 = 6
+pub const MAT_WOOD_TOP: I32 = 7
+pub const MAT_LEAVES: I32 = 8
+pub const MAT_WATER: I32 = 9
+pub const MAT_CRYSTAL: I32 = 10
+pub const MAT_BRICK: I32 = 11
+pub const MAT_COBBLE: I32 = 12
+pub const MAT_COUNT: I64 = 13
+
+/// Returns `true` if `blockId` blocks player movement and raycasts.
+pub fun IsSolidBlock(blockId: U8) -> Bool {
+	blockId != BLOCK_AIR && blockId != BLOCK_WATER
+}
+
+/// Returns `true` if `blockId` is completely opaque (occludes adjacent faces of neighbor blocks).
+pub fun IsOpaqueBlock(blockId: U8) -> Bool {
+	blockId != BLOCK_AIR && blockId != BLOCK_WATER && blockId != BLOCK_LEAVES
+}
+
+/// Returns `true` if `blockId` is translucent water.
+pub fun IsWaterBlock(blockId: U8) -> Bool {
+	blockId == BLOCK_WATER
+}
+
+/// Returns the block name for HUD display.
+pub fun BlockName(blockId: U8) -> String {
+	if blockId == BLOCK_AIR {
+		"Air"
+	} else if blockId == BLOCK_GRASS {
+		"Grass"
+	} else if blockId == BLOCK_DIRT {
+		"Dirt"
+	} else if blockId == BLOCK_STONE {
+		"Stone"
+	} else if blockId == BLOCK_SAND {
+		"Sand"
+	} else if blockId == BLOCK_SNOW {
+		"Snow"
+	} else if blockId == BLOCK_WOOD {
+		"Timber"
+	} else if blockId == BLOCK_LEAVES {
+		"Leaves"
+	} else if blockId == BLOCK_WATER {
+		"Water"
+	} else if blockId == BLOCK_CRYSTAL {
+		"Crystal"
+	} else if blockId == BLOCK_BRICK {
+		"Brick"
+	} else if blockId == BLOCK_COBBLE {
+		"Cobble"
+	} else {
+		"Unknown"
+	}
+}
+
+/// Maps a hotbar slot (`0..7`) to its placeable block ID.
+pub fun HotbarBlockAt(slot: I64) -> U8 {
+	if slot == 0 {
+		BLOCK_GRASS
+	} else if slot == 1 {
+		BLOCK_DIRT
+	} else if slot == 2 {
+		BLOCK_STONE
+	} else if slot == 3 {
+		BLOCK_COBBLE
+	} else if slot == 4 {
+		BLOCK_WOOD
+	} else if slot == 5 {
+		BLOCK_LEAVES
+	} else if slot == 6 {
+		BLOCK_BRICK
+	} else if slot == 7 {
+		BLOCK_CRYSTAL
+	} else {
+		BLOCK_STONE
+	}
+}
+
+/// Swatch top color for the HUD hotbar slot icon.
+pub fun BlockSwatchTopColor(blockId: U8) -> U32 {
+	if blockId == BLOCK_GRASS {
+		0x52B755FFu32
+	} else if blockId == BLOCK_DIRT {
+		0x8A5D3BFFu32
+	} else if blockId == BLOCK_STONE {
+		0x8E9AA8FFu32
+	} else if blockId == BLOCK_COBBLE {
+		0x76818EFFu32
+	} else if blockId == BLOCK_WOOD {
+		0xB58958FFu32
+	} else if blockId == BLOCK_LEAVES {
+		0x368A47FFu32
+	} else if blockId == BLOCK_BRICK {
+		0xC25A48FFu32
+	} else if blockId == BLOCK_CRYSTAL {
+		0x38BDF8FFu32
+	} else {
+		0x94A3B8FFu32
+	}
+}
+
+/// Swatch side color for the HUD hotbar slot icon.
+pub fun BlockSwatchSideColor(blockId: U8) -> U32 {
+	if blockId == BLOCK_GRASS {
+		0x7D5333FFu32
+	} else if blockId == BLOCK_DIRT {
+		0x6F482BFFu32
+	} else if blockId == BLOCK_STONE {
+		0x6B7785FFu32
+	} else if blockId == BLOCK_COBBLE {
+		0x555F6BFFu32
+	} else if blockId == BLOCK_WOOD {
+		0x6B4A2BFFu32
+	} else if blockId == BLOCK_LEAVES {
+		0x266B36FFu32
+	} else if blockId == BLOCK_BRICK {
+		0x984234FFu32
+	} else if blockId == BLOCK_CRYSTAL {
+		0x0EA5E9FFu32
+	} else {
+		0x64748BFFu32
+	}
+}
+
+/// Maps `(blockId, faceDir)` to a `MAT_*` index (`faceDir`: 0=+X, 1=-X, 2=+Y, 3=-Y, 4=+Z, 5=-Z).
+pub fun FaceMaterialIndex(blockId: U8, faceDir: I64) -> I32 {
+	if blockId == BLOCK_GRASS {
+		if faceDir == 2 {
+			MAT_GRASS_TOP
+		} else if faceDir == 3 {
+			MAT_DIRT
+		} else {
+			MAT_GRASS_SIDE
+		}
+	} else if blockId == BLOCK_DIRT {
+		MAT_DIRT
+	} else if blockId == BLOCK_STONE {
+		MAT_STONE
+	} else if blockId == BLOCK_SAND {
+		MAT_SAND
+	} else if blockId == BLOCK_SNOW {
+		MAT_SNOW
+	} else if blockId == BLOCK_WOOD {
+		if faceDir == 2 || faceDir == 3 {
+			MAT_WOOD_TOP
+		} else {
+			MAT_WOOD_SIDE
+		}
+	} else if blockId == BLOCK_LEAVES {
+		MAT_LEAVES
+	} else if blockId == BLOCK_WATER {
+		MAT_WATER
+	} else if blockId == BLOCK_CRYSTAL {
+		MAT_CRYSTAL
+	} else if blockId == BLOCK_BRICK {
+		MAT_BRICK
+	} else if blockId == BLOCK_COBBLE {
+		MAT_COBBLE
+	} else {
+		MAT_STONE
+	}
+}
+
+/// 2D projected wireframe edge in screen pixels.
+pub struct ScreenEdge2d {
+	pub x0: I64
+	pub y0: I64
+	pub x1: I64
+	pub y1: I64
+	pub color: U32
+}
+
+/// Active rendering backend selector.
+pub enum BackendKind {
+	SoftRaster
+	OpenGl33
+}
+
+def BackendKind {
+	pub fun Label(self) -> String {
+		match self {
+			.SoftRaster => "SoftRaster"
+			.OpenGl33 => "OpenGL 3.3"
+		}
+	}
+}
+
+/// Pure-Lin structured error type for `voxel-craft`.
+pub enum VoxelErrorKind {
+	InvalidData
+	OutOfBounds
+	CompressionError
+	RenderFailure
+}
+
+pub struct VoxelError {
+	pub kind: VoxelErrorKind
+	pub message: String
+}
+
+def VoxelError {
+	pub fun New(kind: VoxelErrorKind, message: String) -> VoxelError {
+		VoxelError{ kind: kind; message: message }
+	}
+
+	pub fun ToString(self) -> String {
+		let tag = match self.kind {
+			.InvalidData => "InvalidData"
+			.OutOfBounds => "OutOfBounds"
+			.CompressionError => "CompressionError"
+			.RenderFailure => "RenderFailure"
+		}
+		tag + ": " + self.message
+	}
+}

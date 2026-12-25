@@ -1,0 +1,10 @@
+//! Compile-time embedded offline assets (`hud_subset.ttf`, Apache-2.0).
+
+@Embed("assets/hud_subset.ttf")
+pub const EMBED_HUD_FONT: Slice[U8]
+
+pub fun HudFontBytes() -> List[U8] {
+	var out: List[U8] = List[U8].WithCapacity(EMBED_HUD_FONT.Len())
+	out.AppendSlice(EMBED_HUD_FONT)
+	out
+}

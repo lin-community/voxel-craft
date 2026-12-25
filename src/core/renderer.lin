@@ -1,0 +1,275 @@
+//! `render3d.Scene3d` assembly, incremental dirty-chunk greedy remeshing,
+//! frustum culling metrics (`vecmath.Frustum3`), and targeted voxel highlight projection.
+
+import core.math
+import render3d
+import vecmath
+
+/// Per-chunk scene node handles and mesh statistics.
+pub struct ChunkRenderSlot {
+	pub nodeIds: List[render3d.NodeId]
+	pub greedyStats: MeshStats
+	pub naiveQuadCount: I64
+}
+
+def ChunkRenderSlot {
+	pub fun Empty() -> ChunkRenderSlot {
+		ChunkRenderSlot{ nodeIds: []; greedyStats: MeshStats{}; naiveQuadCount: 0 }
+	}
+}
+
+/// Manages chunk meshes inside a `render3d.Scene3d`.
+pub struct VoxelSceneBuilder {
+	pub scene: render3d.Scene3d
+	pub slots: List[ChunkRenderSlot]
+	pub mesherWs: ^MesherWorkspace
+	pub totalGreedyQuads: I64
+	pub totalNaiveQuads: I64
+	pub totalTriangles: I64
+	pub visibleChunks: I64
+	pub culledChunks: I64
+}
+
+def VoxelSceneBuilder {
+	pub fun New(var world: ChunkWorld) -> VoxelSceneBuilder ! VoxelError {
+		var scene = render3d.Scene3d.New()
+		scene.clearColor = COLOR_SKY_ZENITH
+		scene.ambientColor = vecmath.Vec3.New(0.20, 0.26, 0.34)
+		scene.fog = render3d.Fog3d{
+			mode: .Linear{ start: 26.0f32; end: 70.0f32 }
+			color: vecmath.Vec3.New(0.086, 0.180, 0.302)
+		}
+		try RegisterVoxelMaterials(var scene)
+
+		// Warm sun directional light + cool sky/ground hemisphere fill
+		_ = match scene.AddLight(.Directional{
+			direction: vecmath.Vec3.New(-0.48, -0.82, -0.34)
+			color: vecmath.Vec3.New(1.0, 0.95, 0.86)
+			intensity: 0.92f32
+			castShadow: true
+		}) {
+			.Ok(i) => i
+			.Err(e) => return .Err(VoxelError.New(.RenderFailure, e.ToString()))
+		}
+		_ = match scene.AddLight(.Hemisphere{
+			skyColor: vecmath.Vec3.New(0.45, 0.68, 0.96)
+			groundColor: vecmath.Vec3.New(0.16, 0.14, 0.12)
+			intensity: 0.44f32
+		}) {
+			.Ok(i) => i
+			.Err(e) => return .Err(VoxelError.New(.RenderFailure, e.ToString()))
+		}
+
+		var slots: List[ChunkRenderSlot] = List[ChunkRenderSlot].WithCapacity(world.ChunkCount())
+		var i: I64 = 0
+		for i < world.ChunkCount() {
+			slots.Push(ChunkRenderSlot.Empty())
+			i += 1
+		}
+
+		var b = VoxelSceneBuilder{
+			scene: scene
+			slots: slots
+			mesherWs: MesherWorkspace.New()
+			totalGreedyQuads: 0
+			totalNaiveQuads: 0
+			totalTriangles: 0
+			visibleChunks: world.ChunkCount()
+			culledChunks: 0
+		}
+		try b.RebuildDirtyChunks(var world)
+		.Ok(b)
+	}
+
+	/// Rebuilds scene nodes only for dirty chunks using Greedy Meshing.
+	/// Also records naive quad counts for HUD & metrics reporting.
+	pub fun RebuildDirtyChunks(var self, var world: ChunkWorld) -> Unit ! VoxelError {
+		var anyRebuilt = false
+		var dummyFaces: List[UnitFaceKey] = []
+		var ci: I64 = 0
+		for ci < world.ChunkCount() {
+			let ch = world.chunks[ci]
+			if !ch.dirty {
+				ci += 1
+				continue
+			}
+			anyRebuilt = true
+			// Detach old nodes for this chunk
+			var slot = self.slots[ci]
+			var ni: I64 = 0
+			for ni < slot.nodeIds.Len() {
+				_ = self.scene.RemoveNode(slot.nodeIds[ni])
+				ni += 1
+			}
+			slot.nodeIds.Clear()
+
+			let gRes = BuildChunkMeshesGreedyWithWs(
+				world,
+				ch.coord.cx,
+				ch.coord.cz,
+				false,
+				var dummyFaces,
+				self.mesherWs
+			)
+			let meshes = gRes.0
+			slot.greedyStats = gRes.1
+			slot.naiveQuadCount = gRes.1.unitFaceCount
+
+			var mi: I64 = 0
+			for mi < meshes.Len() {
+				let cm = meshes[mi]
+				let meshIdx = match self.scene.AddMesh(cm.mesh) {
+					.Ok(idx) => idx
+					.Err(e) => return .Err(VoxelError.New(.RenderFailure, e.ToString()))
+				}
+				let nodeId = match self.scene.AddNode("c_" + ci.ToString() + "_" + cm.matIndex.ToString(), render3d.NodeId.Invalid()) {
+					.Ok(id) => id
+					.Err(e) => return .Err(VoxelError.New(.RenderFailure, e.ToString()))
+				}
+				_ = self.scene.AttachMesh(nodeId, meshIdx, cm.matIndex)
+				if cm.matIndex == MAT_WATER || cm.matIndex == MAT_CRYSTAL {
+					var n = self.scene.nodes[nodeId.index as I64]
+					n.castShadow = false
+					self.scene.nodes.Set(nodeId.index as I64, n)
+				}
+				slot.nodeIds.Push(nodeId)
+				mi += 1
+			}
+			self.slots.Set(ci, slot)
+
+			var cleanCh = ch
+			cleanCh.dirty = false
+			world.chunks.Set(ci, cleanCh)
+			ci += 1
+		}
+
+		if anyRebuilt {
+			var gq: I64 = 0
+			var nq: I64 = 0
+			var tris: I64 = 0
+			var i: I64 = 0
+			for i < self.slots.Len() {
+				let s = self.slots[i]
+				gq += s.greedyStats.quadCount
+				nq += s.naiveQuadCount
+				tris += s.greedyStats.triCount
+				i += 1
+			}
+			self.totalGreedyQuads = gq
+			self.totalNaiveQuads = nq
+			self.totalTriangles = tris
+		}
+		.Ok(.())
+	}
+
+	/// Runs `vecmath.Frustum3` chunk culling against `camera` and updates visibility counters.
+	pub fun UpdateFrustumCulling(var self, world: ChunkWorld, camera: render3d.Camera3d) {
+		let frustum = camera.FrustumZO()
+		var vis: I64 = 0
+		var cull: I64 = 0
+		var ci: I64 = 0
+		for ci < world.ChunkCount() {
+			let inView = frustum.IntersectsAabb(world.chunks[ci].WorldBounds())
+			if inView {
+				vis += 1
+			} else {
+				cull += 1
+			}
+			let slot = self.slots[ci]
+			var ni: I64 = 0
+			for ni < slot.nodeIds.Len() {
+				let id = slot.nodeIds[ni]
+				let idx = id.index as I64
+				if idx >= 0 && idx < self.scene.nodes.Len() {
+					var n = self.scene.nodes[idx]
+					n.visible = inView
+					self.scene.nodes.Set(idx, n)
+				}
+				ni += 1
+			}
+			ci += 1
+		}
+		self.visibleChunks = vis
+		self.culledChunks = cull
+	}
+
+	pub fun GreedyReductionPct(self) -> F64 {
+		if self.totalNaiveQuads <= 0 {
+			return 0.0
+		}
+		(1.0 - self.totalGreedyQuads as F64 / self.totalNaiveQuads as F64) * 100.0
+	}
+}
+
+fun ProjectEdge(
+	vp: vecmath.Mat4,
+	a: vecmath.Vec3,
+	b: vecmath.Vec3,
+	width: I64,
+	height: I64,
+	color: U32,
+	var out: List[ScreenEdge2d]
+) {
+	let ca = vp.MulVec4(vecmath.Vec4.New(a.x, a.y, a.z, 1.0))
+	let cb = vp.MulVec4(vecmath.Vec4.New(b.x, b.y, b.z, 1.0))
+	if ca.w <= 0.1 || cb.w <= 0.1 {
+		return
+	}
+	let wf = width as F64
+	let hf = height as F64
+	let ax = (ca.x / ca.w * 0.5 + 0.5) * wf
+	let ay = (0.5 - ca.y / ca.w * 0.5) * hf
+	let bx = (cb.x / cb.w * 0.5 + 0.5) * wf
+	let by = (0.5 - cb.y / cb.w * 0.5) * hf
+	out.Push(ScreenEdge2d{
+		x0: math.Round(ax) as I64
+		y0: math.Round(ay) as I64
+		x1: math.Round(bx) as I64
+		y1: math.Round(by) as I64
+		color: color
+	})
+}
+
+/// Projects the 12 wireframe edges of a targeted voxel block onto 2D screen space.
+pub fun BuildBlockHighlightEdges(
+	camera: render3d.Camera3d,
+	pos: VoxelPos,
+	width: I64,
+	height: I64,
+	color: U32
+) -> List[ScreenEdge2d] {
+	let vp = camera.ViewProjMatrixZO()
+	let pad = 0.015
+	let x0 = pos.x as F64 - pad
+	let y0 = pos.y as F64 - pad
+	let z0 = pos.z as F64 - pad
+	let x1 = (pos.x + 1) as F64 + pad
+	let y1 = (pos.y + 1) as F64 + pad
+	let z1 = (pos.z + 1) as F64 + pad
+
+	let c000 = vecmath.Vec3.New(x0, y0, z0)
+	let c100 = vecmath.Vec3.New(x1, y0, z0)
+	let c110 = vecmath.Vec3.New(x1, y1, z0)
+	let c010 = vecmath.Vec3.New(x0, y1, z0)
+	let c001 = vecmath.Vec3.New(x0, y0, z1)
+	let c101 = vecmath.Vec3.New(x1, y0, z1)
+	let c111 = vecmath.Vec3.New(x1, y1, z1)
+	let c011 = vecmath.Vec3.New(x0, y1, z1)
+
+	var edges: List[ScreenEdge2d] = List[ScreenEdge2d].WithCapacity(12)
+	ProjectEdge(vp, c000, c100, width, height, color, var edges)
+	ProjectEdge(vp, c100, c110, width, height, color, var edges)
+	ProjectEdge(vp, c110, c010, width, height, color, var edges)
+	ProjectEdge(vp, c010, c000, width, height, color, var edges)
+
+	ProjectEdge(vp, c001, c101, width, height, color, var edges)
+	ProjectEdge(vp, c101, c111, width, height, color, var edges)
+	ProjectEdge(vp, c111, c011, width, height, color, var edges)
+	ProjectEdge(vp, c011, c001, width, height, color, var edges)
+
+	ProjectEdge(vp, c000, c001, width, height, color, var edges)
+	ProjectEdge(vp, c100, c101, width, height, color, var edges)
+	ProjectEdge(vp, c110, c111, width, height, color, var edges)
+	ProjectEdge(vp, c010, c011, width, height, color, var edges)
+	edges
+}

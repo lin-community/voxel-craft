@@ -1,0 +1,320 @@
+//! Deterministic multi-chunk procedural terrain generator using `noise`:
+//! - `noise.Fbm2D` continental elevation + ridge mountains
+//! - Biome selection (Sand beach, Lush meadow, Alpine rock, Snow peak)
+//! - `noise.Perlin3D` subterranean cave carving
+//! - Sea-level water basin fill
+//! - Procedural oak/pine trees + cyan crystal ore veins + starter stone/crystal arch
+
+import core.math
+import noise
+
+fun Hash2D(x: I64, z: I64, seed: U64) -> U64 {
+	var h = seed ^ x as U64 * 0x9E3779B97F4A7C15u64 ^ z as U64 * 0xD6E8FEB86659FD93u64
+	h = (h ^ (h >> 30u64)) * 0xBF58476D1CE4E5B9u64
+	h = (h ^ (h >> 27u64)) * 0x94D049BB133111EBu64
+	h ^ (h >> 31u64)
+}
+
+fun PlaceOakTree(var world: ChunkWorld, wx: I64, baseY: I64, wz: I64, trunkH: I64) {
+	if baseY + trunkH + 3 >= CHUNK_Y {
+		return
+	}
+	var ty: I64 = 0
+	for ty < trunkH {
+		_ = world.SetBlock(wx, baseY + ty, wz, BLOCK_WOOD)
+		ty += 1
+	}
+	let topY = baseY + trunkH
+	var dy: I64 = -2
+	for dy <= 2 {
+		let rad: I64 = if dy <= 0 {
+			2
+		} else if dy == 1 {
+			1
+		} else {
+			0
+		}
+		var dz = -rad
+		for dz <= rad {
+			var dx = -rad
+			for dx <= rad {
+				let manhattan = math.Abs(dx as F64) + math.Abs(dz as F64)
+				if dy == 0 && manhattan > 3.0 {
+					dx += 1
+					continue
+				}
+				if dy == 1 && manhattan > 1.5 {
+					dx += 1
+					continue
+				}
+				let bx = wx + dx
+				let by = topY + dy
+				let bz = wz + dz
+				if world.InWorldBounds(bx, by, bz) && world.GetBlock(bx, by, bz) == BLOCK_AIR {
+					_ = world.SetBlock(bx, by, bz, BLOCK_LEAVES)
+				}
+				dx += 1
+			}
+			dz += 1
+		}
+		dy += 1
+	}
+}
+
+fun PlacePineTree(var world: ChunkWorld, wx: I64, baseY: I64, wz: I64, trunkH: I64) {
+	if baseY + trunkH + 3 >= CHUNK_Y {
+		return
+	}
+	var ty: I64 = 0
+	for ty < trunkH {
+		_ = world.SetBlock(wx, baseY + ty, wz, BLOCK_WOOD)
+		ty += 1
+	}
+	let layers: I64 = 4
+	var ly: I64 = 0
+	for ly < layers {
+		let rad = if ly == 0 {
+			2
+		} else if ly == 1 {
+			1
+		} else if ly == 2 {
+			1
+		} else {
+			0
+		}
+		let by = baseY + trunkH - 2 + ly
+		var dz = -rad
+		for dz <= rad {
+			var dx = -rad
+			for dx <= rad {
+				let skipCorner = rad == 2 && (dx == -2 || dx == 2) && (dz == -2 || dz == 2)
+				if !skipCorner {
+					let bx = wx + dx
+					let bz = wz + dz
+					if world.InWorldBounds(bx, by, bz) && world.GetBlock(bx, by, bz) == BLOCK_AIR {
+						_ = world.SetBlock(bx, by, bz, BLOCK_LEAVES)
+					}
+				}
+				dx += 1
+			}
+			dz += 1
+		}
+		ly += 1
+	}
+}
+
+/// Builds a compact stone-brick & glowing cyan crystal landmark arch on the meadow.
+fun PlaceStarterArch(var world: ChunkWorld, cx: I64, cz: I64) {
+	let baseY = world.TopSolidY(cx, cz)
+	if baseY < SEA_LEVEL || baseY + 6 >= CHUNK_Y {
+		return
+	}
+	// Flatten a small 5x5 cobble plaza
+	var dz: I64 = -2
+	for dz <= 2 {
+		var dx: I64 = -2
+		for dx <= 2 {
+			_ = world.SetBlock(cx + dx, baseY, cz + dz, BLOCK_COBBLE)
+			var clr: I64 = 1
+			for clr <= 5 {
+				_ = world.SetBlock(cx + dx, baseY + clr, cz + dz, BLOCK_AIR)
+				clr += 1
+			}
+			dx += 1
+		}
+		dz += 1
+	}
+	// Brick pillars + crystal core
+	var h: I64 = 1
+	for h <= 4 {
+		_ = world.SetBlock(cx - 2, baseY + h, cz, BLOCK_BRICK)
+		_ = world.SetBlock(cx + 2, baseY + h, cz, BLOCK_BRICK)
+		h += 1
+	}
+	var ax: I64 = -2
+	for ax <= 2 {
+		_ = world.SetBlock(cx + ax, baseY + 4, cz, BLOCK_BRICK)
+		ax += 1
+	}
+	_ = world.SetBlock(cx, baseY + 4, cz, BLOCK_CRYSTAL)
+	_ = world.SetBlock(cx, baseY + 2, cz, BLOCK_CRYSTAL)
+	_ = world.SetBlock(cx - 2, baseY + 5, cz, BLOCK_CRYSTAL)
+	_ = world.SetBlock(cx + 2, baseY + 5, cz, BLOCK_CRYSTAL)
+}
+
+/// Generates a rich multi-chunk voxel world with biomes, water, caves, trees, and crystal veins.
+pub fun GenerateVoxelWorld(chunksX: I64, chunksZ: I64, seed: U64) -> ChunkWorld {
+	var world = ChunkWorld.New(chunksX, chunksZ)
+	let sizeX = world.SizeX()
+	let sizeZ = world.SizeZ()
+
+	let elevOpt = noise.Noise2dOptions{
+		seed: seed
+		freq: 0.042
+		octaves: 4
+		lacunarity: 2.0
+		gain: 0.5
+	}
+	let ridgeOpt = noise.Noise2dOptions{
+		seed: seed ^ 0xA5A5A5A512345678u64
+		freq: 0.036
+		octaves: 3
+		lacunarity: 2.1
+		gain: 0.5
+	}
+	let moistureOpt = noise.Noise2dOptions{
+		seed: seed ^ 0x55AA55AA87654321u64
+		freq: 0.055
+		octaves: 2
+		lacunarity: 2.0
+		gain: 0.5
+	}
+	let caveSeed = seed ^ 0xCAFEBABE1337u64
+
+	var heights: List[I64] = List[I64].WithCapacity(sizeX * sizeZ)
+	var moistures: List[F64] = List[F64].WithCapacity(sizeX * sizeZ)
+
+	// Pass 1: heightmap & biome moisture
+	var wz: I64 = 0
+	for wz < sizeZ {
+		var wx: I64 = 0
+		for wx < sizeX {
+			let nx = wx as F64
+			let nz = wz as F64
+			let fbm = noise.Fbm2D(nx, nz, elevOpt)
+			let ridge = noise.Ridged2D(nx, nz, ridgeOpt)
+			let moist = noise.Fbm2D(nx, nz, moistureOpt)
+
+			// Sculpt a scenic diagonal alpine peak in the north-east and lake basin in the south-west
+			let u = nx / math.Max(sizeX as F64 - 1.0, 1.0)
+			let v = nz / math.Max(sizeZ as F64 - 1.0, 1.0)
+			let diagSlope = (u + (1.0 - v) - 0.85) * 9.5
+			let distPeak = math.Sqrt((u - 0.78) * (u - 0.78) + (v - 0.22) * (v - 0.22))
+			let peakBoost = math.Max(0.0, 1.0 - distPeak * 2.8) * 10.5
+			let distLake = math.Sqrt((u - 0.24) * (u - 0.24) + (v - 0.72) * (v - 0.72))
+			let lakeDip = math.Max(0.0, 1.0 - distLake * 2.6) * 8.0
+
+			let rawH = 13.0 + fbm * 5.0 + ridge * 3.8 + diagSlope * 0.45 + peakBoost - lakeDip
+			let h = math.ClampI64(math.Round(rawH) as I64, 5, CHUNK_Y - 6)
+			heights.Push(h)
+			moistures.Push(moist)
+			wx += 1
+		}
+		wz += 1
+	}
+
+	// Pass 2: fill terrain columns, strata, water, and carve 3D caves
+	wz = 0
+	for wz < sizeZ {
+		var wx: I64 = 0
+		for wx < sizeX {
+			let idx = wz * sizeX + wx
+			let h = heights[idx]
+			let moist = moistures[idx]
+			let isSandy = h <= SEA_LEVEL + 1 || (h <= SEA_LEVEL + 2 && moist < -0.15)
+			let isSnow = h >= 21
+			let isRock = h >= 19 && !isSnow
+
+			var wy: I64 = 0
+			for wy <= h {
+				var block = BLOCK_STONE
+				if wy == 0 {
+					block = BLOCK_COBBLE
+				} else if wy == h {
+					if isSnow {
+						block = BLOCK_SNOW
+					} else if isRock {
+						block = BLOCK_STONE
+					} else if isSandy {
+						block = BLOCK_SAND
+					} else {
+						block = BLOCK_GRASS
+					}
+				} else if wy >= h - 3 {
+					if isSandy {
+						block = BLOCK_SAND
+					} else if isSnow || isRock {
+						block = BLOCK_STONE
+					} else {
+						block = BLOCK_DIRT
+					}
+				} else {
+					block = BLOCK_STONE
+				}
+
+				// Carve 3D caves beneath surface (leaving floor y=0 and surface untouched near water)
+				if wy >= 2 && wy <= h - 1 && h > SEA_LEVEL + 1 {
+					let cVal = noise.Perlin3D(wx as F64 * 0.14, wy as F64 * 0.18, wz as F64 * 0.14, caveSeed)
+					let edgeOpen = wy >= 5 && wy <= 13 && (wz == 0 || wx == 0 || wz == sizeZ - 1)
+					if cVal < -0.34 || (edgeOpen && cVal < -0.22) {
+						block = BLOCK_AIR
+					}
+				}
+
+				// Sprinkle glowing cyan crystal veins deep inside stone walls/caves
+				if block == BLOCK_STONE && wy >= 3 && wy <= 14 {
+					let vNoise = noise.Perlin3D(
+						wx as F64 * 0.31,
+						wy as F64 * 0.31,
+						wz as F64 * 0.31,
+						caveSeed ^ 0x77u64
+					)
+					if vNoise > 0.62 {
+						block = BLOCK_CRYSTAL
+					}
+				}
+
+				if block != BLOCK_AIR {
+					_ = world.SetBlock(wx, wy, wz, block)
+				}
+				wy += 1
+			}
+
+			// Fill basin with water up to SEA_LEVEL
+			var wyWater = h + 1
+			for wyWater <= SEA_LEVEL {
+				_ = world.SetBlock(wx, wyWater, wz, BLOCK_WATER)
+				wyWater += 1
+			}
+			wx += 1
+		}
+		wz += 1
+	}
+
+	// Pass 3: scatter deterministic oak & pine trees avoiding water and central arch spot
+	let archX = sizeX / 2
+	let archZ = sizeZ / 2
+	wz = 3
+	for wz < sizeZ - 3 {
+		var wx: I64 = 3
+		for wx < sizeX - 3 {
+			let dArch = math.Abs((wx - archX) as F64) + math.Abs((wz - archZ) as F64)
+			if dArch < 6.0 {
+				wx += 3
+				continue
+			}
+			let h = heights[wz * sizeX + wx]
+			let topBlock = world.GetBlock(wx, h, wz)
+			let hv = Hash2D(wx, wz, seed ^ 0x2026u64)
+			if topBlock == BLOCK_GRASS && h >= SEA_LEVEL + 2 && h <= 18 && hv % 13u64 == 0u64 {
+				let trunkH = 4 + ((hv >> 8u64) % 2u64) as I64
+				if moistures[wz * sizeX + wx] > 0.05 {
+					PlaceOakTree(var world, wx, h + 1, wz, trunkH)
+				} else {
+					PlacePineTree(var world, wx, h + 1, wz, trunkH + 1)
+				}
+			} else if topBlock == BLOCK_SNOW && h >= 21 && h <= 24 && hv % 23u64 == 0u64 {
+				PlacePineTree(var world, wx, h + 1, wz, 5)
+			}
+			wx += 2
+		}
+		wz += 2
+	}
+
+	// Pass 4: starter beacon arch to showcase brick + cyan crystal build materials
+	PlaceStarterArch(var world, archX, archZ)
+
+	// Reset editCount after procedural generation so player edits start at 0
+	world.editCount = 0
+	world
+}

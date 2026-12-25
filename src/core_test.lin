@@ -1,0 +1,300 @@
+//! Layer 1–3 tests for `voxel-craft`:
+//! - Multi-chunk procedural terrain (`noise` biomes, water, caves, trees, crystal veins, arch)
+//! - **Differential test**: Greedy Meshing vs Naive per-face mesher (identical visible unit surfaces + significant quad reduction)
+//! - Cross-chunk boundary face culling & dirty propagation
+//! - 3D DDA voxel raycast (`vecmath.Ray3`) highlight, break & place (plus player AABB rejection)
+//! - Player AABB walk / gravity / jump / wall collision against voxel grid
+//! - `gzip`-compressed chunk serialize/deserialize round-trip + corrupt/truncated payload rejection
+//! - `Frustum3` chunk culling effectiveness
+//! - Embedded `hud_subset.ttf` rasterization (`> 0` alpha pixels) & `Lin Cyan Editorial` contrast
+//! - Deterministic `WorldHash64()` parity across independent runs
+
+@file:When(BuildTarget.IS_TEST)
+
+import core.math
+import gui
+import std.testing
+import vecmath
+import voxel_craft.core
+
+fun LumaOf(c: U32) -> F64 {
+	let r = ((c >> 24u32) & 0xFFu32) as F64
+	let g = ((c >> 16u32) & 0xFFu32) as F64
+	let b = ((c >> 8u32) & 0xFFu32) as F64
+	0.299 * r + 0.587 * g + 0.114 * b
+}
+
+@Test
+fun TestMultiChunkTerrainBiomesAndDeterminism(t: ^testing.Test) {
+	let w1 = core.GenerateVoxelWorld(core.WORLD_CHUNKS_X, core.WORLD_CHUNKS_Z, core.WORLD_SEED)
+	let w2 = core.GenerateVoxelWorld(core.WORLD_CHUNKS_X, core.WORLD_CHUNKS_Z, core.WORLD_SEED)
+	t.Equal(w1.ChunkCount(), 9)
+	t.Equal(w1.Hash64(), w2.Hash64())
+
+	// Verify rich biome diversity: grass, dirt, stone, sand, snow, water, wood, leaves, brick, crystal
+	t.Assert(w1.CountBlock(core.BLOCK_GRASS) > 100)
+	t.Assert(w1.CountBlock(core.BLOCK_DIRT) > 200)
+	t.Assert(w1.CountBlock(core.BLOCK_STONE) > 2000)
+	t.Assert(w1.CountBlock(core.BLOCK_SAND) > 50)
+	t.Assert(w1.CountBlock(core.BLOCK_WATER) > 50)
+	t.Assert(w1.CountBlock(core.BLOCK_WOOD) > 10)
+	t.Assert(w1.CountBlock(core.BLOCK_LEAVES) > 40)
+	t.Assert(w1.CountBlock(core.BLOCK_BRICK) > 5)
+	t.Assert(w1.CountBlock(core.BLOCK_CRYSTAL) > 5)
+	t.Assert(w1.CountBlock(core.BLOCK_SNOW) > 10)
+}
+
+@Test
+fun TestGreedyVsNaiveMesherDifferentialAndReduction(t: ^testing.Test) {
+	let world = core.GenerateVoxelWorld(core.WORLD_CHUNKS_X, core.WORLD_CHUNKS_Z, core.WORLD_SEED)
+
+	var totalGreedyQuads: I64 = 0
+	var totalNaiveQuads: I64 = 0
+	var ci: I64 = 0
+	for ci < world.ChunkCount() {
+		let ch = world.chunks[ci]
+		var greedyFaces: List[core.UnitFaceKey] = []
+		var naiveFaces: List[core.UnitFaceKey] = []
+
+		let gRes = core.BuildChunkMeshesGreedy(world, ch.coord.cx, ch.coord.cz, true, var greedyFaces)
+		let nRes = core.BuildChunkMeshesNaive(world, ch.coord.cx, ch.coord.cz, true, var naiveFaces)
+
+		// Exact unit-face count & order-independent 128-bit fingerprint MUST match bit-for-bit!
+		t.Equal(gRes.1.unitFaceCount, nRes.1.unitFaceCount)
+		t.Equal(greedyFaces.Len(), naiveFaces.Len())
+		let gFp = core.FingerprintUnitFaces(greedyFaces.AsSlice())
+		let nFp = core.FingerprintUnitFaces(naiveFaces.AsSlice())
+		t.Equal(gFp.0, nFp.0)
+		t.Equal(gFp.1, nFp.1)
+
+		// Every chunk must emit <= naive quads (strictly fewer on real terrain)
+		t.Assert(gRes.1.quadCount <= nRes.1.quadCount)
+		t.Assert(gRes.1.triCount == gRes.1.quadCount * 2)
+		totalGreedyQuads += gRes.1.quadCount
+		totalNaiveQuads += nRes.1.quadCount
+		ci += 1
+	}
+
+	// Verify meaningful real-world reduction across the multi-chunk world (> 40%)
+	t.Assert(totalNaiveQuads > 5000)
+	t.Assert(totalGreedyQuads < totalNaiveQuads)
+	let reductionPct = (1.0 - totalGreedyQuads as F64 / totalNaiveQuads as F64) * 100.0
+	t.Assert(reductionPct > 40.0)
+}
+
+@Test
+fun TestGreedyMesherFlatSlabAndCrossChunkCulling(t: ^testing.Test) {
+	var world = core.ChunkWorld.New(2, 1)
+	// Fill a flat 32x1x16 stone slab crossing the chunk boundary x=15 | x=16
+	var z: I64 = 0
+	for z < core.CHUNK_Z {
+		var x: I64 = 0
+		for x < core.CHUNK_X * 2 {
+			_ = world.SetBlock(x, 5, z, core.BLOCK_STONE)
+			x += 1
+		}
+		z += 1
+	}
+	var gFaces: List[core.UnitFaceKey] = []
+	var nFaces: List[core.UnitFaceKey] = []
+	let gRes = core.BuildChunkMeshesGreedy(world, 0, 0, true, var gFaces)
+	let nRes = core.BuildChunkMeshesNaive(world, 0, 0, true, var nFaces)
+	// Exact surface equivalence
+	t.Equal(gFaces.Len(), nFaces.Len())
+	let gFp = core.FingerprintUnitFaces(gFaces.AsSlice())
+	let nFp = core.FingerprintUnitFaces(nFaces.AsSlice())
+	t.Equal(gFp.0, nFp.0)
+	t.Equal(gFp.1, nFp.1)
+	// 16x16 slab has: 1 top quad + 1 bottom quad + 3 outer edge strips (x=15|16 face is culled!) = 5 quads!
+	t.Equal(gRes.1.quadCount, 5)
+	// Naive has 256*2 + 16*3 = 560 quads
+	t.Equal(nRes.1.quadCount, 560)
+}
+
+@Test
+fun TestDdaVoxelRaycastBreakAndPlace(t: ^testing.Test) {
+	var world = core.ChunkWorld.New(1, 1)
+	_ = world.SetBlock(5, 4, 5, core.BLOCK_BRICK)
+
+	let ray = vecmath.Ray3.New(vecmath.Vec3.New(2.5, 4.5, 5.5), vecmath.Vec3.New(1.0, 0.0, 0.0))
+	let hit = core.VoxelRaycast(world, ray, 10.0)
+	t.Assert(hit.hit)
+	t.Equal(hit.blockPos.x, 5)
+	t.Equal(hit.blockPos.y, 4)
+	t.Equal(hit.blockPos.z, 5)
+	t.Equal(hit.normal.x, -1)
+	t.Equal(hit.placePos.x, 4)
+	t.Equal(hit.blockId, core.BLOCK_BRICK)
+
+	// Place crystal adjacent to hit (-X face -> x=4)
+	let farPlayer = vecmath.Aabb3.New(vecmath.Vec3.New(0.0, 0.0, 0.0), vecmath.Vec3.New(0.6, 1.75, 0.6))
+	t.Assert(core.PlaceTargetedBlock(var world, hit, core.BLOCK_CRYSTAL, farPlayer))
+	t.Equal(world.GetBlock(4, 4, 5), core.BLOCK_CRYSTAL)
+
+	// Cannot place inside player AABB
+	let insidePlayer = vecmath.Aabb3.New(vecmath.Vec3.New(3.8, 3.8, 4.8), vecmath.Vec3.New(4.4, 5.5, 5.4))
+	_ = world.SetBlock(4, 4, 5, core.BLOCK_AIR)
+	t.Assert(!core.PlaceTargetedBlock(var world, hit, core.BLOCK_CRYSTAL, insidePlayer))
+
+	// Break original brick block
+	t.Assert(core.BreakTargetedBlock(var world, hit))
+	t.Equal(world.GetBlock(5, 4, 5), core.BLOCK_AIR)
+}
+
+@Test
+fun TestPlayerAabbCollisionAndJump(t: ^testing.Test) {
+	var world = core.ChunkWorld.New(1, 1)
+	// Solid floor at y=4, wall at x=8
+	var z: I64 = 0
+	for z < core.CHUNK_Z {
+		var x: I64 = 0
+		for x < core.CHUNK_X {
+			_ = world.SetBlock(x, 4, z, core.BLOCK_STONE)
+			x += 1
+		}
+		z += 1
+	}
+	var wy: I64 = 5
+	for wy <= 8 {
+		var wz: I64 = 0
+		for wz < core.CHUNK_Z {
+			_ = world.SetBlock(8, wy, wz, core.BLOCK_BRICK)
+			wz += 1
+		}
+		wy += 1
+	}
+
+	// Spawn slightly above floor facing +X (yaw = pi/2)
+	var player = core.PlayerState.SpawnAt(5.5, 5.4, 8.5, 1.5707963267948966, 0.0)
+	var i: I64 = 0
+	for i < 40 {
+		player.StepPhysics(world, 0.0, 0.0, false, core.FIXED_DT_SEC)
+		i += 1
+	}
+	t.Assert(player.grounded)
+	t.Assert(math.Abs(player.feetPos.y - 5.0) < 0.02)
+
+	// Walk forward into wall at x=8 — must stop cleanly before x=8 - PLAYER_HALF_W
+	i = 0
+	for i < 120 {
+		player.StepPhysics(world, 1.0, 0.0, false, core.FIXED_DT_SEC)
+		i += 1
+	}
+	t.Assert(player.feetPos.x < 8.0 - core.PLAYER_HALF_W + 0.05)
+
+	// Jump must lift player above floor y=5.0
+	let yBeforeJump = player.feetPos.y
+	player.StepPhysics(world, 0.0, 0.0, true, core.FIXED_DT_SEC)
+	i = 0
+	for i < 10 {
+		player.StepPhysics(world, 0.0, 0.0, false, core.FIXED_DT_SEC)
+		i += 1
+	}
+	t.Assert(player.feetPos.y > yBeforeJump + 0.5)
+	t.Assert(!player.grounded)
+}
+
+@Test
+fun TestGzipChunkPersistenceRoundTripAndValidation(t: ^testing.Test) {
+	let world = core.GenerateVoxelWorld(core.WORLD_CHUNKS_X, core.WORLD_CHUNKS_Z, core.WORLD_SEED)
+	let orig = world.chunks[4]
+	let compressed = core.EncodeChunkGzip(orig)
+	t.Assert(compressed.Len() > 0)
+	// Gzip must significantly compress voxel chunk data
+	t.Assert(compressed.Len() < core.CHUNK_VOLUME / 2)
+
+	let decoded = match core.DecodeChunkGzip(compressed) {
+		.Ok(ch) => ch
+		.Err(e) => {
+			t.Fail("DecodeChunkGzip failed: " + e.ToString())
+			return
+		}
+	}
+	t.Equal(decoded.coord.cx, orig.coord.cx)
+	t.Equal(decoded.coord.cz, orig.coord.cz)
+	t.Equal(decoded.blocks.Len(), orig.blocks.Len())
+	var i: I64 = 0
+	for i < orig.blocks.Len() {
+		t.Equal(decoded.blocks[i], orig.blocks[i])
+		i += 1
+	}
+
+	// Adversarial corrupt/truncated payloads must return Err
+	match core.DecodeChunkGzip([1u8, 2u8, 3u8, 4u8]) {
+		.Ok(_) => t.Fail("corrupt gzip stream must fail")
+		.Err(_) => {}
+	}
+	var truncated: List[U8] = []
+	truncated.AppendSlice(compressed[0..compressed.Len() / 2])
+	match core.DecodeChunkGzip(truncated) {
+		.Ok(_) => t.Fail("truncated gzip stream must fail")
+		.Err(_) => {}
+	}
+}
+
+@Test
+fun TestFrustumCullingAndDeterministicHash(t: ^testing.Test) {
+	var eng1 = match core.VoxelEngine.New(core.WORLD_SEED, core.SOFT_WIDTH, core.SOFT_HEIGHT) {
+		.Ok(e) => e
+		.Err(err) => {
+			t.Fail("eng1 init failed: " + err.ToString())
+			return
+		}
+	}
+	var eng2 = match core.VoxelEngine.New(core.WORLD_SEED, core.SOFT_WIDTH, core.SOFT_HEIGHT) {
+		.Ok(e) => e
+		.Err(err) => {
+			t.Fail("eng2 init failed: " + err.ToString())
+			return
+		}
+	}
+	var i: I64 = 0
+	for i < 30 {
+		_ = eng1.Step(0.6, 0.0, i == 5, core.FIXED_DT_SEC)
+		_ = eng2.Step(0.6, 0.0, i == 5, core.FIXED_DT_SEC)
+		i += 1
+	}
+	t.Equal(eng1.WorldHash64(), eng2.WorldHash64())
+
+	// Look away from the world -> chunks behind camera must be culled
+	eng1.SetCameraPose(vecmath.Vec3.New(-10.0, 20.0, -10.0), vecmath.Vec3.New(-40.0, 15.0, -40.0))
+	t.Assert(eng1.sceneBuilder.culledChunks >= 6)
+}
+
+@Test
+fun TestHudFontAndEditorialContrast(t: ^testing.Test) {
+	let ttf = HudFontBytes()
+	t.Assert(ttf.Len() > 1000)
+
+	var fs = core.HudFontState.New(ttf)
+	t.Assert(fs.IsLoaded())
+	let alphaPx = core.MeasureHudTextAlphaPixels(var fs, "VoxelCraft Quads Chunks Slot Target", 14.0)
+	t.Assert(alphaPx > 80)
+
+	let bgLuma = LumaOf(core.COLOR_BG_VOID)
+	let txtLuma = LumaOf(core.COLOR_TEXT_PRIMARY)
+	let cyanLuma = LumaOf(core.COLOR_PRIMARY_CYAN)
+	t.Assert(txtLuma - bgLuma > 180.0)
+	t.Assert(cyanLuma - bgLuma > 110.0)
+
+	let ctx = gui.UiContext.New(core.HUD_WIDTH as F64, core.HUD_HEIGHT as F64)
+	let dl = core.BuildHudDrawList(ctx, core.VoxelHudMetrics{
+		visibleChunks: 9
+		totalChunks: 9
+		greedyQuads: 3200
+		naiveQuads: 12000
+		reductionPct: 73.3
+		triCount: 6400
+		selectedSlot: 7
+		selectedBlockName: "Crystal"
+		targetLabel: "Grass (24,14,24)"
+	})
+	var surf = gui.SoftwareSurface.NewFilled(
+		core.HUD_WIDTH,
+		core.HUD_HEIGHT,
+		gui.Color.FromU32(core.COLOR_SURFACE_PANEL)
+	)
+	RenderGuiDrawListTtf(var surf, dl, var fs)
+	t.Assert(fs.totalGlyphsDrawn > 15)
+	t.Assert(fs.totalAlphaPixels > 120)
+}

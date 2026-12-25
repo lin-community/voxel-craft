@@ -1,0 +1,367 @@
+//! Procedural 16x16 pixel-art `render3d.Texture3d` atlas & `Material3d` registry.
+//! Because each face material has `repeatWrap = true` and `linearFilter = false`,
+//! greedy-merged quads tile crisp voxel textures seamlessly with zero atlas bleeding!
+
+import render3d
+import vecmath
+
+fun PackRgba(r: I64, g: I64, b: I64, a: I64) -> U32 {
+	let rc = if r < 0 {
+		0
+	} else if r > 255 {
+		255
+	} else {
+		r
+	}
+	let gc = if g < 0 {
+		0
+	} else if g > 255 {
+		255
+	} else {
+		g
+	}
+	let bc = if b < 0 {
+		0
+	} else if b > 255 {
+		255
+	} else {
+		b
+	}
+	let ac = if a < 0 {
+		0
+	} else if a > 255 {
+		255
+	} else {
+		a
+	}
+	((rc as U32) << 24u32) | ((gc as U32) << 16u32) | ((bc as U32) << 8u32) | (ac as U32)
+}
+
+fun PxHash(x: I64, y: I64, salt: U64) -> I64 {
+	var h = salt ^ x as U64 * 0x9E3779B97F4A7C15u64 ^ y as U64 * 0xD6E8FEB86659FD93u64
+	h = (h ^ (h >> 30u64)) * 0xBF58476D1CE4E5B9u64
+	h = h ^ (h >> 27u64)
+	(h & 0x1Fu64) as I64 - 16
+}
+
+fun MakeTex(pixels: List[U32]) -> render3d.Texture3d {
+	render3d.Texture3d{
+		width: 16
+		height: 16
+		pixels: pixels
+		repeatWrap: true
+		linearFilter: false
+	}
+}
+
+fun BuildGrassTopTex() -> render3d.Texture3d {
+	var px: List[U32] = List[U32].WithCapacity(256)
+	var y: I64 = 0
+	for y < 16 {
+		var x: I64 = 0
+		for x < 16 {
+			let n = PxHash(x, y, 101u64)
+			let rim = if x == 0 || y == 0 {
+				6
+			} else if x == 15 || y == 15 {
+				-8
+			} else {
+				0
+			}
+			px.Push(PackRgba(82 + n + rim, 178 + n + rim, 78 + n / 2 + rim, 255))
+			x += 1
+		}
+		y += 1
+	}
+	MakeTex(px)
+}
+
+fun BuildGrassSideTex() -> render3d.Texture3d {
+	var px: List[U32] = List[U32].WithCapacity(256)
+	var y: I64 = 0
+	for y < 16 {
+		var x: I64 = 0
+		for x < 16 {
+			let n = PxHash(x, y, 202u64)
+			let fringe = 3 + (PxHash(x, 0, 209u64) + 16) % 3
+			if y < fringe {
+				px.Push(PackRgba(80 + n, 172 + n, 74 + n / 2, 255))
+			} else {
+				let dark = if y == fringe { -14 } else { 0 }
+				px.Push(PackRgba(128 + n + dark, 88 + n * 3 / 4 + dark, 56 + n / 2 + dark, 255))
+			}
+			x += 1
+		}
+		y += 1
+	}
+	MakeTex(px)
+}
+
+fun BuildDirtTex() -> render3d.Texture3d {
+	var px: List[U32] = List[U32].WithCapacity(256)
+	var y: I64 = 0
+	for y < 16 {
+		var x: I64 = 0
+		for x < 16 {
+			let n = PxHash(x, y, 303u64)
+			let pebble = if (PxHash(x, y, 311u64) + 16) % 19 == 0 {
+				16
+			} else {
+				0
+			}
+			px.Push(PackRgba(126 + n + pebble, 86 + n * 3 / 4 + pebble, 54 + n / 2 + pebble, 255))
+			x += 1
+		}
+		y += 1
+	}
+	MakeTex(px)
+}
+
+fun BuildStoneTex() -> render3d.Texture3d {
+	var px: List[U32] = List[U32].WithCapacity(256)
+	var y: I64 = 0
+	for y < 16 {
+		var x: I64 = 0
+		for x < 16 {
+			let n = PxHash(x, y, 404u64)
+			let strata = if y % 5 == 0 { -10 } else { 0 }
+			let hi = if x == 0 || y == 0 { 6 } else { 0 }
+			px.Push(PackRgba(134 + n + strata + hi, 144 + n + strata + hi, 156 + n + strata + hi, 255))
+			x += 1
+		}
+		y += 1
+	}
+	MakeTex(px)
+}
+
+fun BuildSandTex() -> render3d.Texture3d {
+	var px: List[U32] = List[U32].WithCapacity(256)
+	var y: I64 = 0
+	for y < 16 {
+		var x: I64 = 0
+		for x < 16 {
+			let n = PxHash(x, y, 505u64) / 2
+			let wave = if (x + y * 2) % 8 == 0 { 8 } else { 0 }
+			px.Push(PackRgba(218 + n + wave, 198 + n + wave, 142 + n + wave, 255))
+			x += 1
+		}
+		y += 1
+	}
+	MakeTex(px)
+}
+
+fun BuildSnowTex() -> render3d.Texture3d {
+	var px: List[U32] = List[U32].WithCapacity(256)
+	var y: I64 = 0
+	for y < 16 {
+		var x: I64 = 0
+		for x < 16 {
+			let n = PxHash(x, y, 606u64) / 3
+			px.Push(PackRgba(226 + n, 238 + n, 248 + n, 255))
+			x += 1
+		}
+		y += 1
+	}
+	MakeTex(px)
+}
+
+fun BuildWoodSideTex() -> render3d.Texture3d {
+	var px: List[U32] = List[U32].WithCapacity(256)
+	var y: I64 = 0
+	for y < 16 {
+		var x: I64 = 0
+		for x < 16 {
+			let n = PxHash(x, y, 707u64) / 2
+			let stripe = if x % 4 == 0 {
+				-18
+			} else if x % 4 == 2 {
+				8
+			} else {
+				0
+			}
+			px.Push(PackRgba(118 + n + stripe, 82 + n + stripe, 48 + n / 2 + stripe, 255))
+			x += 1
+		}
+		y += 1
+	}
+	MakeTex(px)
+}
+
+fun BuildWoodTopTex() -> render3d.Texture3d {
+	var px: List[U32] = List[U32].WithCapacity(256)
+	var y: I64 = 0
+	for y < 16 {
+		var x: I64 = 0
+		for x < 16 {
+			let n = PxHash(x, y, 717u64) / 2
+			let dx = if x > 7 { x - 7 } else { 7 - x }
+			let dy = if y > 7 { y - 7 } else { 7 - y }
+			let d = if dx > dy { dx } else { dy }
+			let ring = if d >= 7 {
+				-24
+			} else if d % 2 == 0 {
+				-10
+			} else {
+				12
+			}
+			px.Push(PackRgba(172 + n + ring, 134 + n + ring, 86 + n + ring, 255))
+			x += 1
+		}
+		y += 1
+	}
+	MakeTex(px)
+}
+
+fun BuildLeavesTex() -> render3d.Texture3d {
+	var px: List[U32] = List[U32].WithCapacity(256)
+	var y: I64 = 0
+	for y < 16 {
+		var x: I64 = 0
+		for x < 16 {
+			let n = PxHash(x, y, 808u64)
+			let cluster = (x / 2 + y / 2) % 3
+			let boost = if cluster == 0 {
+				14
+			} else if cluster == 1 {
+				-8
+			} else {
+				-20
+			}
+			px.Push(PackRgba(52 + n + boost, 136 + n + boost, 68 + n / 2 + boost, 255))
+			x += 1
+		}
+		y += 1
+	}
+	MakeTex(px)
+}
+
+fun BuildWaterTex() -> render3d.Texture3d {
+	var px: List[U32] = List[U32].WithCapacity(256)
+	var y: I64 = 0
+	for y < 16 {
+		var x: I64 = 0
+		for x < 16 {
+			let n = PxHash(x, y, 909u64) / 2
+			let foam = if (x + y * 3) % 11 == 0 { 26 } else { 0 }
+			px.Push(PackRgba(44 + n + foam, 148 + n + foam, 214 + n + foam, 192))
+			x += 1
+		}
+		y += 1
+	}
+	MakeTex(px)
+}
+
+fun BuildCrystalTex() -> render3d.Texture3d {
+	var px: List[U32] = List[U32].WithCapacity(256)
+	var y: I64 = 0
+	for y < 16 {
+		var x: I64 = 0
+		for x < 16 {
+			let n = PxHash(x, y, 1010u64)
+			let border = x == 0 || y == 0 || x == 15 || y == 15
+			let glint = x + y == 10 || x + y == 11 || (x == 4 && y == 4)
+			if border {
+				px.Push(PackRgba(18, 128, 186, 255))
+			} else if glint {
+				px.Push(PackRgba(196, 248, 255, 255))
+			} else {
+				px.Push(PackRgba(46 + n, 196 + n / 2, 242 + n / 3, 255))
+			}
+			x += 1
+		}
+		y += 1
+	}
+	MakeTex(px)
+}
+
+fun BuildBrickTex() -> render3d.Texture3d {
+	var px: List[U32] = List[U32].WithCapacity(256)
+	var y: I64 = 0
+	for y < 16 {
+		let row = y / 4
+		let mortarY = y % 4 == 0
+		let xOff = if row % 2 == 1 { 4 } else { 0 }
+		var x: I64 = 0
+		for x < 16 {
+			let mortarX = (x + xOff) % 8 == 0
+			if mortarX || mortarY {
+				px.Push(PackRgba(172, 168, 162, 255))
+			} else {
+				let n = PxHash(x, y, 1111u64)
+				px.Push(PackRgba(184 + n, 88 + n / 2, 70 + n / 2, 255))
+			}
+			x += 1
+		}
+		y += 1
+	}
+	MakeTex(px)
+}
+
+fun BuildCobbleTex() -> render3d.Texture3d {
+	var px: List[U32] = List[U32].WithCapacity(256)
+	var y: I64 = 0
+	for y < 16 {
+		var x: I64 = 0
+		for x < 16 {
+			let seam = x % 5 == 0 || (y % 4 == 0 && x % 10 != 2)
+			let n = PxHash(x, y, 1212u64)
+			if seam {
+				px.Push(PackRgba(78 + n / 2, 86 + n / 2, 96 + n / 2, 255))
+			} else {
+				px.Push(PackRgba(122 + n, 132 + n, 144 + n, 255))
+			}
+			x += 1
+		}
+		y += 1
+	}
+	MakeTex(px)
+}
+
+/// Registers all 13 procedural voxel textures & materials on `scene`.
+pub fun RegisterVoxelMaterials(var scene: render3d.Scene3d) -> Unit ! VoxelError {
+	let texList: List[render3d.Texture3d] = [
+		BuildGrassTopTex(), BuildGrassSideTex(), BuildDirtTex(), BuildStoneTex(), BuildSandTex(),
+		BuildSnowTex(), BuildWoodSideTex(), BuildWoodTopTex(), BuildLeavesTex(), BuildWaterTex(),
+		BuildCrystalTex(), BuildBrickTex(), BuildCobbleTex()
+	]
+	var i: I64 = 0
+	for i < texList.Len() {
+		let texIdx = match scene.AddTexture(texList[i]) {
+			.Ok(idx) => idx
+			.Err(e) => return .Err(VoxelError.New(.RenderFailure, e.ToString()))
+		}
+		let mat: render3d.Material3d = if i == MAT_WATER as I64 {
+			.BlinnPhong{
+				baseColor: vecmath.Vec4.New(0.72, 0.88, 1.0, 0.72)
+				specularColor: vecmath.Vec3.New(0.55, 0.80, 1.0)
+				shininess: 48.0f32
+				baseColorTexture: texIdx
+				doubleSided: false
+				transparent: true
+			}
+		} else if i == MAT_CRYSTAL as I64 {
+			.Unlit{
+				color: vecmath.Vec4.New(1.0, 1.0, 1.0, 1.0)
+				baseColorTexture: texIdx
+				doubleSided: false
+				transparent: false
+			}
+		} else {
+			let spec = if i == MAT_SNOW as I64 { 0.25 } else { 0.08 }
+			.BlinnPhong{
+				baseColor: vecmath.Vec4.New(1.0, 1.0, 1.0, 1.0)
+				specularColor: vecmath.Vec3.New(spec, spec, spec)
+				shininess: 14.0f32
+				baseColorTexture: texIdx
+				doubleSided: false
+				transparent: false
+			}
+		}
+		match scene.AddMaterial(mat) {
+			.Ok(_) => {}
+			.Err(e) => return .Err(VoxelError.New(.RenderFailure, e.ToString()))
+		}
+		i += 1
+	}
+	.Ok(.())
+}

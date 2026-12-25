@@ -1,0 +1,526 @@
+//! Chunk voxel meshers: BOTH **Naive Per-Face** and **Greedy Meshing** (2D rectangle merging),
+//! sharing identical face-culling, winding, and material rules so unit tests can run an exact
+//! differential check verifying identical visible unit surfaces with massive quad reduction.
+
+import render3d
+import vecmath
+
+/// Per-chunk material mesh bucket emitted by naive or greedy meshing.
+pub struct ChunkMaterialMesh {
+	pub matIndex: I32
+	pub mesh: render3d.Mesh3d
+}
+
+/// Statistics returned from meshing a chunk or entire world.
+pub struct MeshStats {
+	pub quadCount: I64 = 0
+	pub triCount: I64 = 0
+	pub vertexCount: I64 = 0
+	pub unitFaceCount: I64 = 0
+}
+
+/// A unit-face record used for exact differential testing between naive & greedy meshers.
+pub struct UnitFaceKey {
+	pub wx: I64
+	pub wy: I64
+	pub wz: I64
+	pub faceDir: I64
+	pub matIdx: I32
+}
+
+fun CloneListF32(src: List[F32]) -> List[F32] {
+	var dst: List[F32] = List[F32].WithCapacity(src.Len())
+	dst.AppendSlice(src.AsSlice())
+	dst
+}
+
+fun CloneListU32(src: List[U32]) -> List[U32] {
+	var dst: List[U32] = List[U32].WithCapacity(src.Len())
+	dst.AppendSlice(src.AsSlice())
+	dst
+}
+
+fun FinalizeChunkMeshesFromWs(
+	cx: I64,
+	cz: I64,
+	ws: ^MesherWorkspace,
+	unitFaces: I64
+) -> struct(List[ChunkMaterialMesh], MeshStats) {
+	var out: List[ChunkMaterialMesh] = List[ChunkMaterialMesh].WithCapacity(MAT_COUNT)
+	var stats = MeshStats{ unitFaceCount: unitFaces }
+	let builders = ws.builders
+	var mi: I64 = 0
+	for mi < MAT_COUNT {
+		let b = builders[mi]
+		let iLen = b.indices.Len()
+		if iLen > 0 {
+			let tris = iLen / 3
+			let verts = b.positions.Len() / 3
+			var mesh = render3d.Mesh3d{
+				name: "c" + cx.ToString() + "_" + cz.ToString() + "_" + mi.ToString()
+				positions: CloneListF32(b.positions)
+				normals: CloneListF32(b.normals)
+				uvs: CloneListF32(b.uvs)
+				indices: CloneListU32(b.indices)
+				bounds: vecmath.Aabb3.New(vecmath.Vec3.Zero(), vecmath.Vec3.Zero())
+				sphere: vecmath.BoundingSphere.New(vecmath.Vec3.Zero(), 0.0)
+			}
+			mesh.RecomputeBounds()
+			stats.triCount += tris
+			stats.quadCount += tris / 2
+			stats.vertexCount += verts
+			out.Push(ChunkMaterialMesh{ matIndex: mi as I32; mesh: mesh })
+		}
+		mi += 1
+	}
+	.(out, stats)
+}
+
+@NoGC
+fun BuildSliceMaskFlat(
+	padded: List[U8],
+	faceDir: I64,
+	sliceBase: I64,
+	uStride: I64,
+	vStride: I64,
+	nDelta: I64,
+	uSize: I64,
+	uStart: I64,
+	uEnd: I64,
+	vStart: I64,
+	vEnd: I64,
+	var mask: List[I32]
+) -> I64 {
+	var emitted: I64 = 0
+	var v = vStart
+	for v < vEnd {
+		var pIdx = sliceBase + v * vStride + uStart * uStride
+		var mIdx = v * uSize + uStart
+		var u = uStart
+		for u < uEnd {
+			let b = padded[pIdx]
+			if b != BLOCK_AIR && ShouldEmitFace(b, padded[pIdx + nDelta]) {
+				mask[mIdx] = EmitFaceMatIndex(b, faceDir) + 1
+				emitted += 1
+			} else {
+				mask[mIdx] = -1
+			}
+			pIdx += uStride
+			mIdx += 1
+			u += 1
+		}
+		v += 1
+	}
+	emitted
+}
+
+fun RunFaceGreedy(
+	padded: List[U8],
+	var mask: List[I32],
+	builders: List[^MatMeshBuilder],
+	ox: I64,
+	oz: I64,
+	minY: I64,
+	maxY: I64,
+	faceDir: I64,
+	dAxis: I64,
+	sign: I64,
+	uAxis: I64,
+	vAxis: I64,
+	recordFaces: Bool,
+	var outFaces: List[UnitFaceKey]
+) -> I64 {
+	let dX = if dAxis == 0 { 1 } else { 0 }
+	let dY = if dAxis == 1 { 1 } else { 0 }
+	let dZ = if dAxis == 2 { 1 } else { 0 }
+	let uX = if uAxis == 0 { 1 } else { 0 }
+	let uY = if uAxis == 1 { 1 } else { 0 }
+	let uZ = if uAxis == 2 { 1 } else { 0 }
+	let vX = if vAxis == 0 { 1 } else { 0 }
+	let vY = if vAxis == 1 { 1 } else { 0 }
+	let vZ = if vAxis == 2 { 1 } else { 0 }
+	let uXf = uX as F32
+	let uYf = uY as F32
+	let uZf = uZ as F32
+	let vXf = vX as F32
+	let vYf = vY as F32
+	let vZf = vZ as F32
+	let sf = sign as F32
+	let nx = if dAxis == 0 { sf } else { 0.0f32 }
+	let ny = if dAxis == 1 { sf } else { 0.0f32 }
+	let nz = if dAxis == 2 { sf } else { 0.0f32 }
+	let dStride = AxisStride(dAxis)
+	let uStride = AxisStride(uAxis)
+	let vStride = AxisStride(vAxis)
+	let nDelta = sign * dStride
+	let dSize = AxisSize(dAxis)
+	let uSize = AxisSize(uAxis)
+	let vSize = AxisSize(vAxis)
+
+	let sStart = if dAxis == 1 { minY } else { 0 }
+	let sEnd = if dAxis == 1 { maxY + 1 } else { dSize }
+	let uStart = if uAxis == 1 { minY } else { 0 }
+	let uEnd = if uAxis == 1 { maxY + 1 } else { uSize }
+	let vStart = if vAxis == 1 { minY } else { 0 }
+	let vEnd = if vAxis == 1 { maxY + 1 } else { vSize }
+	let oxf = ox as F32
+	let ozf = oz as F32
+
+	var unitFaces: I64 = 0
+	var slice = sStart
+	for slice < sEnd {
+		let nVisible = BuildSliceMaskFlat(
+			padded,
+			faceDir,
+			PAD_ORIGIN + slice * dStride,
+			uStride,
+			vStride,
+			nDelta,
+			uSize,
+			uStart,
+			uEnd,
+			vStart,
+			vEnd,
+			var mask
+		)
+		if nVisible == 0 {
+			slice += 1
+			continue
+		}
+		unitFaces += nVisible
+		let planeOff = if sign > 0 { slice + 1 } else { slice }
+		let baseOffX = oxf + (planeOff * dX) as F32
+		let baseOffY = (planeOff * dY) as F32
+		let baseOffZ = ozf + (planeOff * dZ) as F32
+
+		var v = vStart
+		for v < vEnd {
+			let rowOff = v * uSize
+			var u = uStart
+			for u < uEnd {
+				let key = mask[rowOff + u]
+				if key < 0 {
+					u += 1
+					continue
+				}
+				var w: I64 = 1
+				for u + w < uEnd && mask[rowOff + u + w] == key {
+					w += 1
+				}
+				var h: I64 = 1
+				var done = false
+				for v + h < vEnd && !done {
+					let checkRow = (v + h) * uSize + u
+					var k: I64 = 0
+					for k < w {
+						if mask[checkRow + k] != key {
+							done = true
+							break
+						}
+						k += 1
+					}
+					if !done {
+						h += 1
+					}
+				}
+
+				let matIdx = key - 1
+				let qx = baseOffX + (u * uX + v * vX) as F32
+				var qy = baseOffY + (u * uY + v * vY) as F32
+				let qz = baseOffZ + (u * uZ + v * vZ) as F32
+				if matIdx == MAT_WATER && faceDir == 2 {
+					qy -= 0.12f32
+				}
+				var b = builders[matIdx as I64]
+				EmitQuadFlat(
+					var b.positions,
+					var b.normals,
+					var b.uvs,
+					var b.indices,
+					uAxis,
+					vAxis,
+					uXf,
+					uYf,
+					uZf,
+					vXf,
+					vYf,
+					vZf,
+					nx,
+					ny,
+					nz,
+					qx,
+					qy,
+					qz,
+					w as F32,
+					h as F32
+				)
+
+				if recordFaces {
+					var dv: I64 = 0
+					for dv < h {
+						let clearRow = (v + dv) * uSize + u
+						var du: I64 = 0
+						for du < w {
+							mask[clearRow + du] = -1
+							outFaces.Push(UnitFaceKey{
+								wx: ox + slice * dX + (u + du) * uX + (v + dv) * vX
+								wy: slice * dY + (u + du) * uY + (v + dv) * vY
+								wz: oz + slice * dZ + (u + du) * uZ + (v + dv) * vZ
+								faceDir: faceDir
+								matIdx: matIdx
+							})
+							du += 1
+						}
+						dv += 1
+					}
+				} else {
+					var dv: I64 = 0
+					for dv < h {
+						let clearRow = (v + dv) * uSize + u
+						var du: I64 = 0
+						for du < w {
+							mask[clearRow + du] = -1
+							du += 1
+						}
+						dv += 1
+					}
+				}
+				u += w
+			}
+			v += 1
+		}
+		slice += 1
+	}
+	unitFaces
+}
+
+fun RunGreedyMergeIntoWs(
+	world: ChunkWorld,
+	cx: I64,
+	cz: I64,
+	recordFaces: Bool,
+	var outFaces: List[UnitFaceKey],
+	ws: ^MesherWorkspace
+) -> I64 {
+	let ox = cx * CHUNK_X
+	let oz = cz * CHUNK_Z
+	var padded = ws.padded
+	var mask = ws.mask
+	let builders = ws.builders
+	ws.ResetBuilders()
+	let yRange = FillChunkPadded(world, cx, cz, var padded)
+	ws.padded = padded
+	let minY = yRange.0
+	let maxY = yRange.1
+	if maxY < minY {
+		return 0
+	}
+
+	var uf: I64 = 0
+	uf += RunFaceGreedy(padded, var mask, builders, ox, oz, minY, maxY, 0, 0, 1, 1, 2, recordFaces, var outFaces)
+	uf += RunFaceGreedy(padded, var mask, builders, ox, oz, minY, maxY, 1, 0, -1, 2, 1, recordFaces, var outFaces)
+	uf += RunFaceGreedy(padded, var mask, builders, ox, oz, minY, maxY, 2, 1, 1, 2, 0, recordFaces, var outFaces)
+	uf += RunFaceGreedy(padded, var mask, builders, ox, oz, minY, maxY, 3, 1, -1, 0, 2, recordFaces, var outFaces)
+	uf += RunFaceGreedy(padded, var mask, builders, ox, oz, minY, maxY, 4, 2, 1, 0, 1, recordFaces, var outFaces)
+	uf += RunFaceGreedy(padded, var mask, builders, ox, oz, minY, maxY, 5, 2, -1, 1, 0, recordFaces, var outFaces)
+	ws.mask = mask
+	uf
+}
+
+/// Runs the full **Greedy Meshing** pipeline for chunk `(cx, cz)` into a caller-owned
+/// `MesherWorkspace` (0 steady-state allocations), computing exact vertex/index buffers and AABBs.
+pub fun BuildChunkMeshesGreedyInto(
+	world: ChunkWorld,
+	cx: I64,
+	cz: I64,
+	recordFaces: Bool,
+	var outFaces: List[UnitFaceKey],
+	ws: ^MesherWorkspace
+) -> MeshStats {
+	let unitFaces = RunGreedyMergeIntoWs(world, cx, cz, recordFaces, var outFaces, ws)
+	var stats = MeshStats{ unitFaceCount: unitFaces }
+	let builders = ws.builders
+	var mi: I64 = 0
+	for mi < MAT_COUNT {
+		let b = builders[mi]
+		let iLen = b.indices.Len()
+		if iLen > 0 {
+			let tris = iLen / 3
+			stats.triCount += tris
+			stats.quadCount += tris / 2
+			stats.vertexCount += b.positions.Len() / 3
+			ws.lastBounds[mi] = ComputeBoundsFromPos(b.positions)
+		}
+		mi += 1
+	}
+	stats
+}
+
+/// Builds owned per-material meshes for chunk `(cx, cz)` reusing `ws` for meshing scratch buffers.
+pub fun BuildChunkMeshesGreedyWithWs(
+	world: ChunkWorld,
+	cx: I64,
+	cz: I64,
+	recordFaces: Bool,
+	var outFaces: List[UnitFaceKey],
+	ws: ^MesherWorkspace
+) -> struct(List[ChunkMaterialMesh], MeshStats) {
+	let unitFaces = RunGreedyMergeIntoWs(world, cx, cz, recordFaces, var outFaces, ws)
+	FinalizeChunkMeshesFromWs(cx, cz, ws, unitFaces)
+}
+
+/// Builds per-material meshes for chunk `(cx, cz)` using **Greedy Meshing**.
+pub fun BuildChunkMeshesGreedy(
+	world: ChunkWorld,
+	cx: I64,
+	cz: I64,
+	recordFaces: Bool,
+	var outFaces: List[UnitFaceKey]
+) -> struct(List[ChunkMaterialMesh], MeshStats) {
+	let ws = MesherWorkspace.New()
+	BuildChunkMeshesGreedyWithWs(world, cx, cz, recordFaces, var outFaces, ws)
+}
+
+fun RunFaceNaive(
+	world: ChunkWorld,
+	builders: List[^MatMeshBuilder],
+	ox: I64,
+	oz: I64,
+	faceDir: I64,
+	dAxis: I64,
+	sign: I64,
+	uAxis: I64,
+	vAxis: I64,
+	recordFaces: Bool,
+	var outFaces: List[UnitFaceKey]
+) -> I64 {
+	let dX = if dAxis == 0 { 1 } else { 0 }
+	let dY = if dAxis == 1 { 1 } else { 0 }
+	let dZ = if dAxis == 2 { 1 } else { 0 }
+	let uX = if uAxis == 0 { 1 } else { 0 }
+	let uY = if uAxis == 1 { 1 } else { 0 }
+	let uZ = if uAxis == 2 { 1 } else { 0 }
+	let vX = if vAxis == 0 { 1 } else { 0 }
+	let vY = if vAxis == 1 { 1 } else { 0 }
+	let vZ = if vAxis == 2 { 1 } else { 0 }
+	let sf = sign as F32
+	let nx = if dAxis == 0 { sf } else { 0.0f32 }
+	let ny = if dAxis == 1 { sf } else { 0.0f32 }
+	let nz = if dAxis == 2 { sf } else { 0.0f32 }
+	let dSize = AxisSize(dAxis)
+	let uSize = AxisSize(uAxis)
+	let vSize = AxisSize(vAxis)
+	var uf: I64 = 0
+	var slice: I64 = 0
+	for slice < dSize {
+		let planeOff = if sign > 0 { slice + 1 } else { slice }
+		var v: I64 = 0
+		for v < vSize {
+			var u: I64 = 0
+			for u < uSize {
+				let wx = ox + slice * dX + u * uX + v * vX
+				let wy = slice * dY + u * uY + v * vY
+				let wz = oz + slice * dZ + u * uZ + v * vZ
+				let b = world.GetBlock(wx, wy, wz)
+				if b == BLOCK_AIR {
+					u += 1
+					continue
+				}
+				let nb = world.GetBlock(wx + sign * dX, wy + sign * dY, wz + sign * dZ)
+				if !ShouldEmitFace(b, nb) {
+					u += 1
+					continue
+				}
+				uf += 1
+				let matIdx = EmitFaceMatIndex(b, faceDir)
+				let qx = (ox + planeOff * dX + u * uX + v * vX) as F32
+				var qy = (planeOff * dY + u * uY + v * vY) as F32
+				let qz = (oz + planeOff * dZ + u * uZ + v * vZ) as F32
+				if matIdx == MAT_WATER && faceDir == 2 {
+					qy -= 0.12f32
+				}
+				var bld = builders[matIdx as I64]
+				EmitQuadFlat(
+					var bld.positions,
+					var bld.normals,
+					var bld.uvs,
+					var bld.indices,
+					uAxis,
+					vAxis,
+					uX as F32,
+					uY as F32,
+					uZ as F32,
+					vX as F32,
+					vY as F32,
+					vZ as F32,
+					nx,
+					ny,
+					nz,
+					qx,
+					qy,
+					qz,
+					1.0f32,
+					1.0f32
+				)
+				if recordFaces {
+					outFaces.Push(UnitFaceKey{
+						wx: wx
+						wy: wy
+						wz: wz
+						faceDir: faceDir
+						matIdx: matIdx
+					})
+				}
+				u += 1
+			}
+			v += 1
+		}
+		slice += 1
+	}
+	uf
+}
+
+/// Builds per-material meshes for chunk `(cx, cz)` using **Naive 1x1 Per-Face Meshing**
+/// (independent `world.GetBlock()` reference baseline for differential verification).
+pub fun BuildChunkMeshesNaive(
+	world: ChunkWorld,
+	cx: I64,
+	cz: I64,
+	recordFaces: Bool,
+	var outFaces: List[UnitFaceKey]
+) -> struct(List[ChunkMaterialMesh], MeshStats) {
+	let ox = cx * CHUNK_X
+	let oz = cz * CHUNK_Z
+	let ws = MesherWorkspace.New()
+	let builders = ws.builders
+	var uf: I64 = 0
+	uf += RunFaceNaive(world, builders, ox, oz, 0, 0, 1, 1, 2, recordFaces, var outFaces)
+	uf += RunFaceNaive(world, builders, ox, oz, 1, 0, -1, 2, 1, recordFaces, var outFaces)
+	uf += RunFaceNaive(world, builders, ox, oz, 2, 1, 1, 2, 0, recordFaces, var outFaces)
+	uf += RunFaceNaive(world, builders, ox, oz, 3, 1, -1, 0, 2, recordFaces, var outFaces)
+	uf += RunFaceNaive(world, builders, ox, oz, 4, 2, 1, 0, 1, recordFaces, var outFaces)
+	uf += RunFaceNaive(world, builders, ox, oz, 5, 2, -1, 1, 0, recordFaces, var outFaces)
+	FinalizeChunkMeshesFromWs(cx, cz, ws, uf)
+}
+
+/// Computes an order-independent deterministic 128-bit fingerprint of a unit-face set
+/// (sum + XOR of per-face Mix64 hashes) for fast exact differential verification.
+pub fun FingerprintUnitFaces(faces: Slice[UnitFaceKey]) -> struct(U64, U64) {
+	var sum: U64 = 0u64
+	var xored: U64 = 0u64
+	var i: I64 = 0
+	for i < faces.Len() {
+		let f = faces[i]
+		var h: U64 = 0x9E3779B97F4A7C15u64
+		h = (h ^ f.wx as U64 * 0xBF58476D1CE4E5B9u64) * 0x94D049BB133111EBu64
+		h = (h ^ f.wy as U64 * 0xD6E8FEB86659FD93u64) * 0xBF58476D1CE4E5B9u64
+		h = (h ^ f.wz as U64 * 0xA0761D6478BD642Fu64) * 0x94D049BB133111EBu64
+		h = (h ^ f.faceDir as U64 * 0x517CC1B727220A95u64) * 0xBF58476D1CE4E5B9u64
+		h = (h ^ f.matIdx as U64 * 0x2545F4914F6CDD1Du64) * 0x94D049BB133111EBu64
+		h = h ^ (h >> 31u64)
+		sum += h
+		xored = xored ^ h
+		i += 1
+	}
+	.(sum, xored)
+}

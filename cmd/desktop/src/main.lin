@@ -1,0 +1,257 @@
+//! Optional native desktop host for `voxel-craft`.
+//! Uses `window@0.1.0` for cross-platform windowing/input/present and `gfx_ffi@0.2.0`
+//! when `--backend gl` is requested (gracefully falling back to `SoftRenderer3d`).
+
+import gui
+import render3d
+import std.os
+import voxel_craft
+import voxel_craft.core
+import window
+
+fun WantsGlBackend(args: List[String]) -> Bool {
+	var i: I64 = 0
+	for i + 1 < args.Len() {
+		if args[i] == "--backend" && args[i + 1] == "gl" {
+			return true
+		}
+		i += 1
+	}
+	false
+}
+
+pub fun Main() -> I64 {
+	let args = os.Args()
+	let useGl = WantsGlBackend(args)
+	let cfg = window.WindowConfig{
+		title: "VoxelCraft (Lin 0.21.3)"
+		width: core.GL_WIDTH as I32
+		height: core.GL_HEIGHT as I32
+		enableGlContext: useGl
+	}
+	var win = match window.Window.Open(cfg) {
+		.Ok(w) => w
+		.Err(e) => {
+			Println("[fallback] Native window unavailable (" + e.ToString() + "), exiting cleanly.")
+			return 0
+		}
+	}
+	defer win.Close()
+
+	var glState = GlBackendState.FallbackState()
+	defer glState.Destroy()
+	if useGl {
+		match TryLoadGlOrFallback() {
+			.Some(api) => {
+				glState = GlBackendState.TryInit(api)
+				if !glState.available {
+					Println(FALLBACK_MSG)
+				}
+			}
+			.None => {}
+		}
+	}
+	Println("voxel-craft desktop started; backend=" + GlBackendKindLabel(glState.available))
+
+	let sw = core.SOFT_WIDTH
+	let sh = core.SOFT_HEIGHT
+	var eng = match core.VoxelEngine.New(core.WORLD_SEED, sw, sh) {
+		.Ok(e) => e
+		.Err(e) => {
+			Println("engine init failed: " + e.ToString())
+			return 1
+		}
+	}
+	if glState.available {
+		match glState.SyncChangedChunks(eng.sceneBuilder.scene, eng.sceneBuilder.slots.AsSlice()) {
+			.Ok(_) => {}
+			.Err(_) => {
+				Println(FALLBACK_MSG)
+				glState.Destroy()
+			}
+		}
+	}
+	eng.backend = if glState.available {
+		.OpenGl33
+	} else {
+		.SoftRaster
+	}
+
+	var renderer = match render3d.SoftRenderer3d.New(render3d.SoftRenderConfig{
+		width: sw
+		height: sh
+		enableShadows: true
+		shadowMapSize: 256
+		shadowBias: 0.012f32
+		shadowPcf3x3: false
+		enableBackfaceCull: true
+		enableFog: true
+		enableBilinear: false
+		maxTrianglesPerFrame: 250_000
+	}) {
+		.Ok(r) => r
+		.Err(e) => {
+			Println("renderer init failed: " + e.ToString())
+			return 1
+		}
+	}
+
+	var pixels: List[U32] = List[U32].WithCapacity(sw * sh)
+	var pi: I64 = 0
+	for pi < sw * sh {
+		pixels.Push(core.COLOR_SKY_ZENITH)
+		pi += 1
+	}
+	let guiCtx = gui.UiContext.New(core.HUD_WIDTH as F64, core.HUD_HEIGHT as F64)
+	var hudSurf = gui.SoftwareSurface.NewFilled(core.HUD_WIDTH, core.HUD_HEIGHT, gui.Color.Rgba(0u8, 0u8, 0u8, 0u8))
+	var fontCtx = core.HudFontState.New(voxel_craft.HudFontBytes())
+
+	var keyW = false
+	var keyS = false
+	var keyA = false
+	var keyD = false
+	var keyJump = false
+	var running = true
+	for running && !win.IsClosed() {
+		match win.PollEvents() {
+			.Ok(evs) => {
+				var ei: I64 = 0
+				for ei < evs.Len() {
+					match evs[ei] {
+						.CloseRequested => {
+							running = false
+						}
+						.KeyDown{ key; repeat: _ } => {
+							match key {
+								.Escape => {
+									running = false
+								}
+								.W => {
+									keyW = true
+								}
+								.S => {
+									keyS = true
+								}
+								.A => {
+									keyA = true
+								}
+								.D => {
+									keyD = true
+								}
+								.Space => {
+									keyJump = true
+								}
+								.Left => {
+									eng.player.RotateLook(-0.08, 0.0)
+								}
+								.Right => {
+									eng.player.RotateLook(0.08, 0.0)
+								}
+								.Up => {
+									eng.player.RotateLook(0.0, 0.05)
+								}
+								.Down => {
+									eng.player.RotateLook(0.0, -0.05)
+								}
+								.Num1 => {
+									eng.player.SelectSlot(0)
+								}
+								.Num2 => {
+									eng.player.SelectSlot(1)
+								}
+								.Num3 => {
+									eng.player.SelectSlot(2)
+								}
+								.Num4 => {
+									eng.player.SelectSlot(3)
+								}
+								.Num5 => {
+									eng.player.SelectSlot(4)
+								}
+								.Num6 => {
+									eng.player.SelectSlot(5)
+								}
+								.Num7 => {
+									eng.player.SelectSlot(6)
+								}
+								.Num8 => {
+									eng.player.SelectSlot(7)
+								}
+								_ => {}
+							}
+						}
+						.KeyUp{ key } => {
+							match key {
+								.W => {
+									keyW = false
+								}
+								.S => {
+									keyS = false
+								}
+								.A => {
+									keyA = false
+								}
+								.D => {
+									keyD = false
+								}
+								.Space => {
+									keyJump = false
+								}
+								_ => {}
+							}
+						}
+						.MouseDown{ button; x: _; y: _ } => {
+							match button {
+								.Left => {
+									_ = eng.BreakBlock()
+								}
+								.Right => {
+									_ = eng.PlaceBlock()
+								}
+								_ => {}
+							}
+						}
+						_ => {}
+					}
+					ei += 1
+				}
+			}
+			.Err(_) => {
+				running = false
+			}
+		}
+		let fwd = (if keyW { 1.0 } else { 0.0 }) - (if keyS { 1.0 } else { 0.0 })
+		let right = (if keyD { 1.0 } else { 0.0 }) - (if keyA { 1.0 } else { 0.0 })
+		_ = eng.Step(fwd, right, keyJump, core.FIXED_DT_SEC)
+		if glState.available {
+			match glState.SyncChangedChunks(eng.sceneBuilder.scene, eng.sceneBuilder.slots.AsSlice()) {
+				.Ok(_) => {}
+				.Err(_) => {
+					Println(FALLBACK_MSG)
+					glState.Destroy()
+					eng.backend = .SoftRaster
+				}
+			}
+		}
+		if glState.available {
+			match glState.DrawScene(eng.sceneBuilder.scene, eng.camera, core.GL_WIDTH as I32, core.GL_HEIGHT as I32) {
+				.Ok(_) => {}
+				.Err(_) => {
+					Println(FALLBACK_MSG)
+					glState.Destroy()
+					eng.backend = .SoftRaster
+				}
+			}
+		} else {
+			_ = voxel_craft.RenderSoftSceneInto(var renderer, var eng.sceneBuilder.scene, eng.camera, var pixels, sw, sh)
+			let edges = eng.CollectHighlightEdges()
+			voxel_craft.DrawVoxelOverlay(var pixels, sw, sh, edges.AsSlice(), true, eng.player.selectedSlot)
+			let dl = core.BuildHudDrawList(guiCtx, eng.BuildMetrics(60.0))
+			hudSurf.Clear(gui.Color.Rgba(0u8, 0u8, 0u8, 0u8))
+			voxel_craft.RenderGuiDrawList(var hudSurf, dl, var fontCtx)
+			voxel_craft.CompositeGuiOverlay(var pixels, sw, sh, 8, 8, hudSurf)
+			_ = win.PresentRgbaU32(pixels.AsSlice(), sw as I32, sh as I32)
+		}
+	}
+	0
+}
