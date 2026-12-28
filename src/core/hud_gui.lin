@@ -82,7 +82,7 @@ pub fun DrawHudTextToSurfaceBox(
 	y: I64,
 	text: String,
 	color: U32,
-	emPx: F64
+	emPx: F64,
 ) -> Bool {
 	let f = match state.loaded {
 		.Some(ff) => ff
@@ -122,7 +122,7 @@ pub fun DrawHudTextToSurfaceBox(
 						cov.AsSlice()[0..n],
 						bm.width,
 						bm.height,
-						rgb | 0xFFu32
+						rgb | 0xFFu32,
 					)
 					state.totalGlyphsDrawn += 1
 				}
@@ -222,14 +222,14 @@ pub fun BuildHudDrawList(ctx: gui.UiContext, metrics: VoxelHudMetrics) -> gui.Dr
 	_ = ctx.LabelColored(
 		"Quads: " + metrics.greedyQuads.ToString() + "/" + metrics.naiveQuads.ToString() +
 			" (-" + (math.Round(metrics.reductionPct) as I64).ToString() + "%)",
-		gui.Color.FromU32(COLOR_ACCENT_GLOW)
+		gui.Color.FromU32(COLOR_ACCENT_GLOW),
 	)
 	_ = ctx.MutedLabel("Chunks: " + metrics.visibleChunks.ToString() + "/" + metrics.totalChunks.ToString() +
 		" Tris: " + metrics.triCount.ToString())
 	_ = ctx.MutedLabel("Pos: " + metrics.playerPosLabel + " Edits: " + metrics.editCount.ToString())
 	_ = ctx.LabelColored(
 		"Slot[" + (metrics.selectedSlot + 1).ToString() + "]: " + metrics.selectedBlockName,
-		gui.Color.FromU32(COLOR_HEALTHY)
+		gui.Color.FromU32(COLOR_HEALTHY),
 	)
 	_ = ctx.MutedLabel("Target: " + metrics.targetLabel)
 	_ = ctx.EndPanel()

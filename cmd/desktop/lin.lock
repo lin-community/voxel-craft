@@ -45,6 +45,7 @@ rev = "1c9bea15129b887ccedf0d666fa1f7f3a9e3eab0"
 pkg = "lin-community/gfx-ffi"
 version = "0.2.0"
 registry = "https://linlang-dev.github.io/packages"
+deps = ["dynload"]
 
 [[package]]
 name = "gltf"
@@ -63,6 +64,7 @@ rev = "4c024f92b80b9f014093a53da2b043fee16f86c4"
 pkg = "lin-community/gui"
 version = "0.2.1"
 registry = "https://linlang-dev.github.io/packages"
+deps = ["draw2d"]
 
 [[package]]
 name = "gzip"
@@ -72,6 +74,7 @@ rev = "6de29c4e14087dd100a5890bad74c37620bd4688"
 pkg = "lin-community/gzip"
 version = "0.3.0"
 registry = "https://linlang-dev.github.io/packages"
+deps = ["bytes"]
 
 [[package]]
 name = "image"
@@ -81,6 +84,7 @@ rev = "ecf291e1d6f0274a24125d920b84ef4a0262ad16"
 pkg = "lin-community/image"
 version = "0.2.3"
 registry = "https://linlang-dev.github.io/packages"
+deps = ["gzip"]
 
 [[package]]
 name = "input"
@@ -108,6 +112,7 @@ rev = "0e6701fed3a5cda8220208cf869f625b5c03f8d7"
 pkg = "lin-community/render3d"
 version = "0.1.2"
 registry = "https://linlang-dev.github.io/packages"
+deps = ["draw2d", "gltf", "image", "vecmath"]
 
 [[package]]
 name = "vecmath"
@@ -126,3 +131,4 @@ rev = "30a9de33c9e7cfbe387f82706ad1ab0e00e5fa84"
 pkg = "lin-community/window"
 version = "0.1.0"
 registry = "https://linlang-dev.github.io/packages"
+deps = ["dynload"]

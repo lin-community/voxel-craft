@@ -13,7 +13,7 @@ pub fun RenderSoftSceneInto(
 	camera: render3d.Camera3d,
 	var pixels: List[U32],
 	width: I64,
-	height: I64
+	height: I64,
 ) -> Unit ! render3d.Render3dError {
 	let need = width * height
 	if width <= 0 || height <= 0 || pixels.Len() < need {
@@ -38,7 +38,7 @@ pub fun BlitRgbaInto(
 	srcPixels: Slice[U32],
 	srcW: I64,
 	srcH: I64,
-	blendAlpha: Bool
+	blendAlpha: Bool,
 ) {
 	if dstW <= 0 || dstH <= 0 || dstPixels.Len() < dstW * dstH {
 		return
@@ -59,7 +59,7 @@ pub fun DrawVoxelOverlay(
 	height: I64,
 	edges: Slice[core.ScreenEdge2d],
 	showCrosshair: Bool,
-	selectedSlot: I64
+	selectedSlot: I64,
 ) {
 	if width <= 0 || height <= 0 || pixels.Len() < width * height {
 		return
@@ -139,7 +139,7 @@ pub fun RenderGuiDrawListTtf(var guiSurf: gui.SoftwareSurface, drawList: gui.Dra
 		(var surf: draw2d.SurfaceRgba, x: I64, y: I64, text: String, color: U32, scale: I64) => {
 			let emPx = if scale > 1 { (scale * 11) as F64 } else { 14.0 }
 			core.DrawHudTextToSurfaceBox(fbox, var surf, x, y, text, color, emPx)
-		}
+		},
 	)
 	fontCtx.totalGlyphsDrawn = fbox.totalGlyphsDrawn
 	fontCtx.totalAlphaPixels = fbox.totalAlphaPixels
@@ -152,14 +152,14 @@ pub fun CompositeGuiOverlay(
 	dstH: I64,
 	dstX: I64,
 	dstY: I64,
-	guiSurf: gui.SoftwareSurface
+	guiSurf: gui.SoftwareSurface,
 ) {
 	let sw = guiSurf.Width()
 	let sh = guiSurf.Height()
 	if sw <= 0 || sh <= 0 {
 		return
 	}
-	var src: List[U32] = List[U32].WithCapacity(sw * sh)
+	let src: List[U32] = List[U32].WithCapacity(sw * sh)
 	var y: I64 = 0
 	for y < sh {
 		var x: I64 = 0

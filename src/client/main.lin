@@ -6,7 +6,7 @@
 import draw2d
 import gui
 import render3d
-import std.alloc
+import core.alloc
 import voxel_craft
 import voxel_craft.core
 
@@ -176,7 +176,7 @@ pub fun Render() {
 			c.eng.camera,
 			var c.pixels,
 			c.w,
-			c.h
+			c.h,
 		)
 		let edges = c.eng.CollectHighlightEdges()
 		voxel_craft.DrawVoxelOverlay(var c.pixels, c.w, c.h, edges.AsSlice(), true, c.eng.player.selectedSlot)

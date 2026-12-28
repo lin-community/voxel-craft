@@ -257,7 +257,7 @@ pub fun GenerateVoxelWorld(chunksX: I64, chunksZ: I64, seed: U64) -> ChunkWorld 
 						wx as F64 * 0.31,
 						wy as F64 * 0.31,
 						wz as F64 * 0.31,
-						caveSeed ^ 0x77u64
+						caveSeed ^ 0x77u64,
 					)
 					if vNoise > 0.62 {
 						block = BLOCK_CRYSTAL

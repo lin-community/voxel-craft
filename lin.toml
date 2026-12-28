@@ -1,7 +1,7 @@
 [package]
 name = "voxel-craft"
 version = "0.1.0"
-lin = ">=0.21.3"
+lin = ">=0.22.0"
 entry = "src"
 description = "Original 3D voxel sandbox built in pure Lin with multi-chunk procedural terrain, greedy meshing, 3D DDA raycast, AABB collision, gzip chunk persistence, SoftRenderer3d, WASM host, and optional OpenGL desktop shell."
 description_zh = "纯 Lin 原创 3D 体素沙盒：多区块程序化地形、贪心网格合并（含朴素网格差分校验）、3D DDA 射线拾取与放置/破坏、AABB 碰撞、gzip 区块持久化、SoftRenderer3d 软光栅、WASM 浏览器端与可选原生 OpenGL 桌面壳。"

@@ -323,7 +323,7 @@ fun TestMockWindowLifecycleAndPresent(t: ^testing.Test) {
 			t.Fail("PollEvents failed: " + e.ToString())
 		}
 	}
-	var px: List[U32] = List[U32].WithCapacity(64 * 36)
+	let px: List[U32] = List[U32].WithCapacity(64 * 36)
 	var i: I64 = 0
 	for i < 64 * 36 {
 		px.Push(0x0B1220FFu32)

@@ -1,7 +1,7 @@
 [package]
 name = "voxel-craft-headless"
 version = "0.1.0"
-lin = ">=0.21.3"
+lin = ">=0.22.0"
 entry = "src"
 description = "Headless golden PNG generator and metrics exporter for voxel-craft."
 description_zh = "voxel-craft 无头黄金图 PNG 生成器与指标导出工具。"

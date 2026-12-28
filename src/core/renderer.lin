@@ -109,7 +109,7 @@ def VoxelSceneBuilder {
 				ch.coord.cz,
 				false,
 				var dummyFaces,
-				self.mesherWs
+				self.mesherWs,
 			)
 			let meshes = gRes.0
 			slot.greedyStats = gRes.1
@@ -208,7 +208,7 @@ fun ProjectEdge(
 	width: I64,
 	height: I64,
 	color: U32,
-	var out: List[ScreenEdge2d]
+	var out: List[ScreenEdge2d],
 ) {
 	let ca = vp.MulVec4(vecmath.Vec4.New(a.x, a.y, a.z, 1.0))
 	let cb = vp.MulVec4(vecmath.Vec4.New(b.x, b.y, b.z, 1.0))
@@ -236,7 +236,7 @@ pub fun BuildBlockHighlightEdges(
 	pos: VoxelPos,
 	width: I64,
 	height: I64,
-	color: U32
+	color: U32,
 ) -> List[ScreenEdge2d] {
 	let vp = camera.ViewProjMatrixZO()
 	let pad = 0.015

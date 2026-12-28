@@ -133,7 +133,7 @@ fun EmitQuadFlat(
 	oy: F32,
 	oz: F32,
 	du: F32,
-	dv: F32
+	dv: F32,
 ) {
 	let baseIdx = (pos.Len() / 3) as U32
 	let udx = uXf * du
@@ -246,7 +246,7 @@ fun ComputeBoundsFromPos(pos: List[F32]) -> vecmath.Aabb3 {
 	}
 	vecmath.Aabb3.New(
 		vecmath.Vec3.New(minX as F64, minY as F64, minZ as F64),
-		vecmath.Vec3.New(maxX as F64, maxY as F64, maxZ as F64)
+		vecmath.Vec3.New(maxX as F64, maxY as F64, maxZ as F64),
 	)
 }
 

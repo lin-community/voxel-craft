@@ -41,8 +41,8 @@ def PlayerState {
 			vecmath.Vec3.New(
 				self.feetPos.x + PLAYER_HALF_W,
 				self.feetPos.y + PLAYER_HEIGHT,
-				self.feetPos.z + PLAYER_HALF_W
-			)
+				self.feetPos.z + PLAYER_HALF_W,
+			),
 		)
 	}
 
@@ -53,7 +53,9 @@ def PlayerState {
 	/// Unit look direction derived from right-handed `(yawRad, pitchRad)`.
 	pub fun ForwardDir(self) -> vecmath.Vec3 {
 		let cp = math.Cos(self.pitchRad)
-		vecmath.Vec3.New(math.Sin(self.yawRad) * cp, math.Sin(self.pitchRad), -math.Cos(self.yawRad) * cp).Normalize()
+		vecmath.Vec3
+			.New(math.Sin(self.yawRad) * cp, math.Sin(self.pitchRad), -math.Cos(self.yawRad) * cp)
+			.Normalize()
 	}
 
 	/// Horizontal right vector (`forward x up`).
@@ -154,7 +156,7 @@ def PlayerState {
 			nextPos.x = math.Clamp(nextPos.x + dx, PLAYER_HALF_W + 0.1, world.SizeX() as F64 - PLAYER_HALF_W - 0.1)
 			let bX = vecmath.Aabb3.New(
 				vecmath.Vec3.New(nextPos.x - PLAYER_HALF_W, nextPos.y, nextPos.z - PLAYER_HALF_W),
-				vecmath.Vec3.New(nextPos.x + PLAYER_HALF_W, nextPos.y + PLAYER_HEIGHT, nextPos.z + PLAYER_HALF_W)
+				vecmath.Vec3.New(nextPos.x + PLAYER_HALF_W, nextPos.y + PLAYER_HEIGHT, nextPos.z + PLAYER_HALF_W),
 			)
 			if PlayerState.OverlapsSolid(world, bX) {
 				nextPos.x = self.feetPos.x
@@ -168,7 +170,7 @@ def PlayerState {
 			nextPos.z = math.Clamp(nextPos.z + dz, PLAYER_HALF_W + 0.1, world.SizeZ() as F64 - PLAYER_HALF_W - 0.1)
 			let bZ = vecmath.Aabb3.New(
 				vecmath.Vec3.New(nextPos.x - PLAYER_HALF_W, nextPos.y, nextPos.z - PLAYER_HALF_W),
-				vecmath.Vec3.New(nextPos.x + PLAYER_HALF_W, nextPos.y + PLAYER_HEIGHT, nextPos.z + PLAYER_HALF_W)
+				vecmath.Vec3.New(nextPos.x + PLAYER_HALF_W, nextPos.y + PLAYER_HEIGHT, nextPos.z + PLAYER_HALF_W),
 			)
 			if PlayerState.OverlapsSolid(world, bZ) {
 				nextPos.z = self.feetPos.z
@@ -187,7 +189,7 @@ def PlayerState {
 		} else {
 			let bY = vecmath.Aabb3.New(
 				vecmath.Vec3.New(nextPos.x - PLAYER_HALF_W, nextPos.y, nextPos.z - PLAYER_HALF_W),
-				vecmath.Vec3.New(nextPos.x + PLAYER_HALF_W, nextPos.y + PLAYER_HEIGHT, nextPos.z + PLAYER_HALF_W)
+				vecmath.Vec3.New(nextPos.x + PLAYER_HALF_W, nextPos.y + PLAYER_HEIGHT, nextPos.z + PLAYER_HALF_W),
 			)
 			if PlayerState.OverlapsSolid(world, bY) {
 				if dy < 0.0 {

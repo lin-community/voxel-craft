@@ -89,7 +89,7 @@ def Chunk {
 		let oz = (self.coord.cz * CHUNK_Z) as F64
 		vecmath.Aabb3.New(
 			vecmath.Vec3.New(ox, 0.0, oz),
-			vecmath.Vec3.New(ox + CHUNK_X as F64, CHUNK_Y as F64, oz + CHUNK_Z as F64)
+			vecmath.Vec3.New(ox + CHUNK_X as F64, CHUNK_Y as F64, oz + CHUNK_Z as F64),
 		)
 	}
 }

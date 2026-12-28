@@ -93,7 +93,11 @@ pub struct GlBackendState {
 }
 
 fun VoxelVertexLayout() -> gfx_ffi.VertexLayout {
-	gfx_ffi.VertexLayout.New().Push(0u32, "aPos", .Vec3).Push(1u32, "aNormal", .Vec3).Push(2u32, "aUv", .Vec2)
+	gfx_ffi.VertexLayout
+		.New()
+		.Push(0u32, "aPos", .Vec3)
+		.Push(1u32, "aNormal", .Vec3)
+		.Push(2u32, "aUv", .Vec2)
 }
 
 fun ToGfxMat4(src: vecmath.Mat4) -> gfx_ffi.Mat4 {
@@ -113,7 +117,7 @@ fun PackMeshVertices(mesh: render3d.Mesh3d) -> List[U8] {
 	}
 	let nLen = mesh.normals.Len()
 	let uLen = mesh.uvs.Len()
-	var interleaved: List[F32] = List[F32].WithCapacity(vCount * 8)
+	let interleaved: List[F32] = List[F32].WithCapacity(vCount * 8)
 	var i: I64 = 0
 	for i < vCount {
 		let p3 = i * 3
@@ -140,7 +144,7 @@ fun PackMeshVertices(mesh: render3d.Mesh3d) -> List[U8] {
 		i += 1
 	}
 	let byteLen = interleaved.Len() * 4
-	var out: List[U8] = List[U8].WithCapacity(byteLen)
+	let out: List[U8] = List[U8].WithCapacity(byteLen)
 	fixed (interleaved) {
 		// SAFETY: `interleaved` is pinned by `fixed`; `byteLen == interleaved.Len() * 4` matches contiguous `F32` layout.
 		let p = unsafe { interleaved.AsPtr() as *U8 }
@@ -195,7 +199,7 @@ def GlBackendState {
 				bottom,
 				top,
 				zNear,
-				zFar
+				zFar,
 			)
 		}
 		p.Mul(v)
@@ -250,7 +254,7 @@ def GlBackendState {
 		var self,
 		ci: I64,
 		scene: render3d.Scene3d,
-		slot: core.ChunkRenderSlot
+		slot: core.ChunkRenderSlot,
 	) -> Unit ! gfx_ffi.GfxError {
 		let api = match self.api {
 			.Some(a) => a
@@ -306,7 +310,7 @@ def GlBackendState {
 	pub fun SyncChangedChunks(
 		var self,
 		scene: render3d.Scene3d,
-		slots: Slice[core.ChunkRenderSlot]
+		slots: Slice[core.ChunkRenderSlot],
 	) -> Unit ! gfx_ffi.GfxError {
 		if !self.available {
 			return .Ok(.())
@@ -341,7 +345,7 @@ def GlBackendState {
 		scene: render3d.Scene3d,
 		camera: render3d.Camera3d,
 		width: I32,
-		height: I32
+		height: I32,
 	) -> Unit ! gfx_ffi.GfxError {
 		let api = match self.api {
 			.Some(a) => a

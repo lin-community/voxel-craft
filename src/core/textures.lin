@@ -322,7 +322,7 @@ pub fun RegisterVoxelMaterials(var scene: render3d.Scene3d) -> Unit ! VoxelError
 	let texList: List[render3d.Texture3d] = [
 		BuildGrassTopTex(), BuildGrassSideTex(), BuildDirtTex(), BuildStoneTex(), BuildSandTex(),
 		BuildSnowTex(), BuildWoodSideTex(), BuildWoodTopTex(), BuildLeavesTex(), BuildWaterTex(),
-		BuildCrystalTex(), BuildBrickTex(), BuildCobbleTex()
+		BuildCrystalTex(), BuildBrickTex(), BuildCobbleTex(),
 	]
 	var i: I64 = 0
 	for i < texList.Len() {

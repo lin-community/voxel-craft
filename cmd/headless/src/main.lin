@@ -50,7 +50,7 @@ fun U64ToHex(v: U64) -> String {
 }
 
 fun PixelsToImage(pixels: Slice[U32], w: I64, h: I64) -> image.Image {
-	var raw: List[U8] = List[U8].WithCapacity(w * h * 4)
+	let raw: List[U8] = List[U8].WithCapacity(w * h * 4)
 	var i: I64 = 0
 	let n = w * h
 	for i < n {
@@ -210,7 +210,7 @@ fun RenderFrame(
 	showCrosshair: Bool,
 	outPath: String,
 	verifyOnly: Bool,
-	maxAllowedDelta: I64
+	maxAllowedDelta: I64,
 ) -> Bool {
 	match voxel_craft.RenderSoftSceneInto(
 		var renderer,
@@ -218,7 +218,7 @@ fun RenderFrame(
 		eng.camera,
 		var pixels,
 		eng.width,
-		eng.height
+		eng.height,
 	) {
 		.Ok(_) => {}
 		.Err(e) => {
@@ -233,7 +233,7 @@ fun RenderFrame(
 		eng.height,
 		edges.AsSlice(),
 		showCrosshair,
-		eng.player.selectedSlot
+		eng.player.selectedSlot,
 	)
 	let dl = core.BuildHudDrawList(guiCtx, eng.BuildMetrics(60.0))
 	hudSurf.Clear(gui.Color.Rgba(0u8, 0u8, 0u8, 0u8))
@@ -355,7 +355,7 @@ pub fun Main() -> I64 {
 			false,
 			JoinPath(goldenDir, "frame_00_overview.png"),
 			verifyGolden,
-			tolerance
+			tolerance,
 		) {
 		allOk = false
 	}
@@ -371,7 +371,7 @@ pub fun Main() -> I64 {
 	}
 	eng.SetCameraPose(
 		vecmath.Vec3.New(archX as F64 - 4.2, eyeY + 0.8, archZ as F64 + 5.6),
-		vecmath.Vec3.New(archX as F64 + 0.5, eyeY - 0.3, archZ as F64 + 0.5)
+		vecmath.Vec3.New(archX as F64 + 0.5, eyeY - 0.3, archZ as F64 + 0.5),
 	)
 	if !RenderFrame(
 			var eng,
@@ -383,7 +383,7 @@ pub fun Main() -> I64 {
 			true,
 			JoinPath(goldenDir, "frame_01_raycast.png"),
 			verifyGolden,
-			tolerance
+			tolerance,
 		) {
 		allOk = false
 	}
@@ -408,7 +408,7 @@ pub fun Main() -> I64 {
 			true,
 			JoinPath(goldenDir, "frame_02_edited.png"),
 			verifyGolden,
-			tolerance
+			tolerance,
 		) {
 		allOk = false
 	}
@@ -426,7 +426,7 @@ pub fun Main() -> I64 {
 			false,
 			JoinPath(goldenDir, "frame_03_lake_ridge.png"),
 			verifyGolden,
-			tolerance
+			tolerance,
 		) {
 		allOk = false
 	}

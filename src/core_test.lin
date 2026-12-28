@@ -224,7 +224,7 @@ fun TestGzipChunkPersistenceRoundTripAndValidation(t: ^testing.Test) {
 		.Ok(_) => t.Fail("corrupt gzip stream must fail")
 		.Err(_) => {}
 	}
-	var truncated: List[U8] = []
+	let truncated: List[U8] = []
 	truncated.AppendSlice(compressed[0..compressed.Len() / 2])
 	match core.DecodeChunkGzip(truncated) {
 		.Ok(_) => t.Fail("truncated gzip stream must fail")
@@ -292,7 +292,7 @@ fun TestHudFontAndEditorialContrast(t: ^testing.Test) {
 	var surf = gui.SoftwareSurface.NewFilled(
 		core.HUD_WIDTH,
 		core.HUD_HEIGHT,
-		gui.Color.FromU32(core.COLOR_SURFACE_PANEL)
+		gui.Color.FromU32(core.COLOR_SURFACE_PANEL),
 	)
 	RenderGuiDrawListTtf(var surf, dl, var fs)
 	t.Assert(fs.totalGlyphsDrawn > 15)

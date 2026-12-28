@@ -24,7 +24,7 @@ struct RenderBenchBox {
 fun BenchGreedyMeshing3x3Chunks(b: ^testing.Bench) {
 	let world = core.GenerateVoxelWorld(core.WORLD_CHUNKS_X, core.WORLD_CHUNKS_Z, core.WORLD_SEED)
 	let st = box MeshBenchBox{ world: world; faces: []; ws: core.MesherWorkspace.New() }
-	b.Iter(() => {
+	b.Iter { =>
 		var totalQuads: I64 = 0
 		var totalVerts: I64 = 0
 		var ci: I64 = 0
@@ -36,7 +36,7 @@ fun BenchGreedyMeshing3x3Chunks(b: ^testing.Bench) {
 			ci += 1
 		}
 		b.Keep(totalQuads + totalVerts)
-	})
+	}
 }
 
 @Bench
@@ -61,36 +61,36 @@ fun BenchSoftRender640x360Shadowed(b: ^testing.Bench) {
 		.Ok(r) => r
 		.Err(_) => return
 	}
-	var px: List[U32] = List[U32].WithCapacity(core.SOFT_WIDTH * core.SOFT_HEIGHT)
+	let px: List[U32] = List[U32].WithCapacity(core.SOFT_WIDTH * core.SOFT_HEIGHT)
 	var k: I64 = 0
 	for k < core.SOFT_WIDTH * core.SOFT_HEIGHT {
 		px.Push(core.COLOR_SKY_ZENITH)
 		k += 1
 	}
 	let st = box RenderBenchBox{ eng: eng; renderer: renderer; px: px }
-	b.Iter(() => {
+	b.Iter { =>
 		_ = RenderSoftSceneInto(
 			var st.renderer,
 			var st.eng.sceneBuilder.scene,
 			st.eng.camera,
 			var st.px,
 			core.SOFT_WIDTH,
-			core.SOFT_HEIGHT
+			core.SOFT_HEIGHT,
 		)
 		b.Keep(st.px[core.SOFT_WIDTH * core.SOFT_HEIGHT / 2])
-	})
+	}
 }
 
 @Bench
 fun BenchGzipChunkRoundTrip(b: ^testing.Bench) {
 	let world = core.GenerateVoxelWorld(core.WORLD_CHUNKS_X, core.WORLD_CHUNKS_Z, core.WORLD_SEED)
 	let ch = world.chunks[4]
-	b.Iter(() => {
+	b.Iter { =>
 		let compressed = core.EncodeChunkGzip(ch)
 		let decoded = match core.DecodeChunkGzip(compressed) {
 			.Ok(c) => c.blocks.Len()
 			.Err(_) => 0
 		}
 		b.Keep(compressed.Len() + decoded)
-	})
+	}
 }

@@ -166,7 +166,7 @@ pub fun PlaceTargetedBlock(var world: ChunkWorld, hit: VoxelHit, blockId: U8, pl
 	}
 	let blockBox = vecmath.Aabb3.New(
 		vecmath.Vec3.New(pp.x as F64, pp.y as F64, pp.z as F64),
-		vecmath.Vec3.New((pp.x + 1) as F64, (pp.y + 1) as F64, (pp.z + 1) as F64)
+		vecmath.Vec3.New((pp.x + 1) as F64, (pp.y + 1) as F64, (pp.z + 1) as F64),
 	)
 	if blockBox.Intersects(playerBox) {
 		return false
