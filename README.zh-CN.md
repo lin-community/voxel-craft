@@ -1,6 +1,8 @@
 # voxel-craft
 
-基于 [Lin](https://github.com/linlang-dev/lin)（`>=0.21.3`）构建的原创纯 Lin 3D 体素沙盒 Showcase，核心层零 FFI，串联 9 个官方注册表包，支持无头黄金图回归、浏览器 `wasm32-none` 运行与隔离的原生桌面窗口 / OpenGL 3.3 Core 可选后端。
+[English](README.md) | 简体中文
+
+基于 [Lin](https://github.com/linlang-dev/lin)（`>=0.22.0`）构建的原创纯 Lin 3D 体素沙盒 Showcase，核心层零 FFI，串联 9 个官方注册表包，支持无头黄金图回归、浏览器 `wasm32-none` 运行与隔离的原生桌面窗口 / OpenGL 3.3 Core 可选后端。
 
 > 独立 Showcase 仓库，**不**注册至 `linlang-dev/packages`。所有体素纹理均在运行时通过纯代码生成，零第三方版权资产。
 
@@ -34,7 +36,7 @@ node tests/wasm_smoke.mjs
 
 ## 性能基线（Performance Baselines）
 
-空闲单队列串行实测（`lin bench . --samples 5 --time 200ms`，`Lin 0.21.3`，`aarch64-macos`，`samples=5`，`warmup=50ms`，`time=200ms`），对比初始基线（`render3d@0.1.0`）与 Spec 76 终态（`render3d@0.1.2` + `18×34×18` 填充缓冲 `MesherWorkspace`）：
+历史基线，空闲单队列串行实测（`lin bench . --samples 5 --time 200ms`，`Lin 0.21.3`，`aarch64-macos`，`samples=5`，`warmup=50ms`，`time=200ms`），对比初始基线（`render3d@0.1.0`）与 Spec 76 终态（`render3d@0.1.2` + `18×34×18` 填充缓冲 `MesherWorkspace`）：
 
 | 基准项 | 优化前（`render3d@0.1.0`） | 优化后（`render3d@0.1.2`） | 提速比 | +/- | Mean | B/op | allocs/op |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |

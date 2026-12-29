@@ -1,6 +1,8 @@
 # voxel-craft
 
-Original 3D voxel sandbox built in pure [Lin](https://github.com/linlang-dev/lin) (`>=0.21.3`), uniting 9 registry packages in a zero-FFI core with deterministic golden PNGs, a `wasm32-none` browser target, and an isolated OpenGL 3.3 Core / native window desktop host.
+English | [简体中文](README.zh-CN.md)
+
+Original 3D voxel sandbox built in pure [Lin](https://github.com/linlang-dev/lin) (`>=0.22.0`), uniting 9 registry packages in a zero-FFI core with deterministic golden PNGs, a `wasm32-none` browser target, and an isolated OpenGL 3.3 Core / native window desktop host.
 
 > Standalone showcase repository — **not** registered in `linlang-dev/packages`. Zero third-party game IP or copyrighted textures; all block textures are procedurally generated at runtime.
 
@@ -34,7 +36,7 @@ node tests/wasm_smoke.mjs
 
 ## Performance Baselines
 
-Idle single-queue serial runs (`lin bench . --samples 5 --time 200ms`) on `Lin 0.21.3` (`aarch64-macos`, `samples=5`, `warmup=50ms`, `time=200ms`), comparing initial baseline (`render3d@0.1.0`) vs Spec 76 final (`render3d@0.1.2` + `18×34×18` padded `MesherWorkspace`):
+Historical baseline from idle single-queue serial runs (`lin bench . --samples 5 --time 200ms`) on `Lin 0.21.3` (`aarch64-macos`, `samples=5`, `warmup=50ms`, `time=200ms`), comparing initial baseline (`render3d@0.1.0`) vs Spec 76 final (`render3d@0.1.2` + `18×34×18` padded `MesherWorkspace`):
 
 | Benchmark | Before (`render3d@0.1.0`) | After (`render3d@0.1.2`) | Speedup | +/- | Mean | B/op | allocs/op |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
