@@ -5,9 +5,9 @@ version = 1
 name = "bytes"
 git = "https://github.com/lin-community/bytes.git"
 requested = "version:>=0.3.1"
-rev = "bf436ccde73006ebed00090c78f492d3356d4c3d"
+rev = "7e4cebec936793ce7bd23e50f97a315efac9f86a"
 pkg = "lin-community/bytes"
-version = "0.3.9"
+version = "0.3.10"
 registry = "https://linlang-dev.github.io/packages"
 
 [[package]]
@@ -41,9 +41,9 @@ registry = "https://linlang-dev.github.io/packages"
 name = "gui"
 git = "https://github.com/lin-community/gui.git"
 requested = "version:>=0.2.1"
-rev = "60fad2b3ace866b18ae3134453a61317f528624e"
+rev = "ca28521f5d57aa9b6830b49bfa54db672dd6c051"
 pkg = "lin-community/gui"
-version = "0.3.3"
+version = "0.3.4"
 registry = "https://linlang-dev.github.io/packages"
 deps = ["draw2d", "font", "text"]
 
@@ -51,9 +51,9 @@ deps = ["draw2d", "font", "text"]
 name = "gzip"
 git = "https://github.com/lin-community/gzip.git"
 requested = "version:>=0.3.0"
-rev = "85c16619b4c641a76575358cae6939a332ab5ed6"
+rev = "02747adc1e38628153c3a41d5cdaecdfc1e816c0"
 pkg = "lin-community/gzip"
-version = "0.3.5"
+version = "0.3.6"
 registry = "https://linlang-dev.github.io/packages"
 deps = ["bytes"]
 
@@ -61,9 +61,9 @@ deps = ["bytes"]
 name = "image"
 git = "https://github.com/lin-community/image.git"
 requested = "version:>=0.2.3"
-rev = "b9a0e107a0f26284277aeea2faf292b005f9a000"
+rev = "d9098444cfe4340037cf04512b5b10f7f3faacc9"
 pkg = "lin-community/image"
-version = "0.2.7"
+version = "0.2.8"
 registry = "https://linlang-dev.github.io/packages"
 deps = ["gzip"]
 
@@ -89,9 +89,9 @@ registry = "https://linlang-dev.github.io/packages"
 name = "render3d"
 git = "https://github.com/lin-community/render3d.git"
 requested = "version:>=0.1.2"
-rev = "0b68476b736c989853e09f8f7ad54a85a7390c58"
+rev = "f9540908291a6870fc5223f4466f4fff6fe04899"
 pkg = "lin-community/render3d"
-version = "0.1.5"
+version = "0.1.6"
 registry = "https://linlang-dev.github.io/packages"
 deps = ["draw2d", "gltf", "image", "vecmath"]
 
@@ -99,9 +99,9 @@ deps = ["draw2d", "gltf", "image", "vecmath"]
 name = "text"
 git = "https://github.com/lin-community/text.git"
 requested = "version:>=0.1.4"
-rev = "f45d381d9b9906da5d2417862eb48741d2987fa5"
+rev = "4ca854d5d656c085178e83d1eefdcfd88f846a00"
 pkg = "lin-community/text"
-version = "0.1.5"
+version = "0.1.6"
 registry = "https://linlang-dev.github.io/packages"
 deps = ["font"]
 

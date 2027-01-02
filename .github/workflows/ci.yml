@@ -10,7 +10,7 @@ permissions:
   contents: read
 
 env:
-  LIN_VERSION: "stable"
+  LIN_VERSION: "0.22.0"
 
 jobs:
   verify:
@@ -55,19 +55,19 @@ jobs:
         if: runner.os == 'Linux'
         shell: bash
         run: |
-          if ! lin check --deny-warnings .; then
+          if ! lin check --deny-warnings --include-tests .; then
             echo "[RETRY-91] retrying lin check once due to linlang-dev/lin#91"
-            lin check --deny-warnings .
+            lin check --deny-warnings --include-tests .
           fi
 
       - name: Type check (Windows, #91 single retry SOP)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          lin check --deny-warnings .
+          lin check --deny-warnings --include-tests .
           if ($LASTEXITCODE -ne 0) {
             Write-Host "[RETRY-91] retrying lin check once due to linlang-dev/lin#91"
-            lin check --deny-warnings .
+            lin check --deny-warnings --include-tests .
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
 
@@ -91,6 +91,9 @@ jobs:
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
 
+      - name: Run optimized tests
+        run: lin test --no-cache --opt speed -v .
+
       - name: Race detector tests (Linux)
         if: runner.os == 'Linux'
         shell: bash
@@ -100,15 +103,19 @@ jobs:
             lin test --no-cache --race -v .
           fi
 
+      - name: UBSan tests (Linux)
+        if: runner.os == 'Linux'
+        run: lin test --no-cache --ubsan -v .
+
       - name: Verify cmd/desktop (Linux, #91 single retry SOP)
         if: runner.os == 'Linux'
         shell: bash
         working-directory: cmd/desktop
         run: |
           lin fetch .
-          if ! lin check --deny-warnings .; then
+          if ! lin check --deny-warnings --include-tests .; then
             echo "[RETRY-91] retrying cmd/desktop lin check once due to linlang-dev/lin#91"
-            lin check --deny-warnings .
+            lin check --deny-warnings --include-tests .
           fi
           if ! lin test --no-cache -v .; then
             echo "[RETRY-91] retrying cmd/desktop lin test once due to linlang-dev/lin#91"
@@ -121,10 +128,10 @@ jobs:
         working-directory: cmd/desktop
         run: |
           lin fetch .
-          lin check --deny-warnings .
+          lin check --deny-warnings --include-tests .
           if ($LASTEXITCODE -ne 0) {
             Write-Host "[RETRY-91] retrying cmd/desktop lin check once due to linlang-dev/lin#91"
-            lin check --deny-warnings .
+            lin check --deny-warnings --include-tests .
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
           lin test --no-cache -v .
