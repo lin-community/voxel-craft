@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" fill="none">
+  <defs>
+    <linearGradient id="vcTop" x1="12" y1="8" x2="52" y2="28" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#67e8f9"/>
+      <stop offset="1" stop-color="#22d3ee"/>
+    </linearGradient>
+    <linearGradient id="vcLeft" x1="10" y1="22" x2="32" y2="56" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#0891b2"/>
+      <stop offset="1" stop-color="#0e7490"/>
+    </linearGradient>
+    <linearGradient id="vcRight" x1="32" y1="22" x2="54" y2="56" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#0284c7"/>
+      <stop offset="1" stop-color="#0c4a6e"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="14" fill="#07131a" stroke="#1a3545" stroke-width="2"/>
+  <polygon points="32,11 51,21.5 32,32 13,21.5" fill="url(#vcTop)"/>
+  <polygon points="13,21.5 32,32 32,53 13,42.5" fill="url(#vcLeft)"/>
+  <polygon points="51,21.5 32,32 32,53 51,42.5" fill="url(#vcRight)"/>
+  <path d="M32 11L51 21.5V42.5L32 53L13 42.5V21.5Z" stroke="#cffafe" stroke-opacity="0.45" stroke-width="1.4" stroke-linejoin="round"/>
+  <path d="M32 32V53M13 21.5L32 32L51 21.5" stroke="#cffafe" stroke-opacity="0.65" stroke-width="1.4" stroke-linejoin="round"/>
+  <polygon points="32,17 41.5,22.2 32,27.4 22.5,22.2" fill="#ecfeff" fill-opacity="0.38"/>
+</svg>

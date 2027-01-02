@@ -1,0 +1,498 @@
+<!doctype html>
+<html lang="zh-CN" data-default-lang="zh">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>voxel-craft 0.1.0 · Lin Programming Language 纯 Lin 3D 体素沙盒 Showcase</title>
+  <meta name="description" content="voxel-craft 0.1.0 是基于 Lin Programming Language（Lin 语言）构建的纯 Lin 原创 3D 体素沙盒 Showcase：核心层零 FFI 串联 9 个官方注册表包，含 4.4 ms 零分配贪心网格合并（降面 68.63%）、3D DDA 射线拾取、AABB 碰撞、gzip VCHK v1 区块持久化、SoftRenderer3d、wasm32-none 浏览器端与可选 OpenGL 3.3 桌面壳。">
+  <link rel="canonical" href="https://lin-community.github.io/voxel-craft/zh/">
+  <link rel="alternate" hreflang="en" href="https://lin-community.github.io/voxel-craft/">
+  <link rel="alternate" hreflang="zh-CN" href="https://lin-community.github.io/voxel-craft/zh/">
+  <link rel="alternate" hreflang="x-default" href="https://lin-community.github.io/voxel-craft/">
+  <link rel="alternate" type="text/plain" title="LLMs.txt" href="../llms.txt">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="voxel-craft · Lin Programming Language">
+  <meta property="og:title" content="voxel-craft 0.1.0 · 纯 Lin 3D 体素沙盒 Showcase">
+  <meta property="og:description" content="Lin 语言核心零 FFI 3D 体素引擎：9 个官方包协同、7.11x 贪心网格合并（4.4 ms，0 B/op）、68.63% 四边形缩减、Native 与 wasm32-none WorldHash64 逐位一致。">
+  <meta property="og:url" content="https://lin-community.github.io/voxel-craft/zh/">
+  <meta property="og:image" content="https://lin-community.github.io/voxel-craft/assets/og-card.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:locale" content="zh_CN">
+  <meta property="og:locale:alternate" content="en_US">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="voxel-craft 0.1.0 · 纯 Lin 3D 体素沙盒 Showcase">
+  <meta name="twitter:description" content="基于 Lin Programming Language 的纯 Lin 3D 体素沙盒：贪心网格合并、3D DDA 射线、gzip 持久化、SoftRenderer3d、WASM 与 OpenGL 3.3。">
+  <meta name="twitter:image" content="https://lin-community.github.io/voxel-craft/assets/og-card.png">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "name": "voxel-craft",
+    "alternateName": "voxel-craft · Lin Programming Language 纯 Lin 3D 体素沙盒",
+    "applicationCategory": "GameApplication",
+    "operatingSystem": "Linux, macOS, Windows, WebAssembly",
+    "programmingLanguage": "Lin",
+    "license": "https://www.apache.org/licenses/LICENSE-2.0",
+    "softwareVersion": "0.1.0",
+    "codeRepository": "https://github.com/lin-community/voxel-craft",
+    "url": "https://lin-community.github.io/voxel-craft/zh/",
+    "description": "纯 Lin 原创 3D 体素沙盒：多区块程序化地形、贪心网格合并（含朴素网格差分校验）、3D DDA 射线拾取与放置/破坏、AABB 碰撞、gzip 区块持久化、SoftRenderer3d 软光栅、WASM 浏览器端与可选原生 OpenGL 桌面壳。"
+  }
+  </script>
+  <link rel="icon" type="image/svg+xml" href="../assets/logo.svg">
+  <link rel="preload" href="../assets/InterVariable.woff2" as="font" type="font/woff2" crossorigin>
+  <script>
+    (() => {
+      const root = document.documentElement;
+      const q = new URLSearchParams(location.search).get("theme");
+      let t = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+      try { const s = localStorage.getItem("lin-doc-theme"); if (s === "light" || s === "dark") t = s; } catch {}
+      if (q === "light" || q === "dark") t = q;
+      root.dataset.theme = t;
+    })();
+  </script>
+  <link rel="stylesheet" href="../index.css">
+</head>
+<body id="top">
+  <svg hidden aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="i-copy" viewBox="0 0 24 24"><path d="M9 10a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H10a1 1 0 0 1-1-1ZM5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5M17 12a5 5 0 1 1-10 0 5 5 0 0 1 10 0"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20.5 14A9 9 0 0 1 10 3.5 9 9 0 1 0 20.5 14Z"/></symbol>
+    <symbol id="i-menu" viewBox="0 0 24 24"><path d="M3 6h18M3 12h18M3 18h18"/></symbol>
+    <symbol id="i-lang" viewBox="0 0 24 24"><path d="M3 5h11M8 3v2m4 0C11 10 8 13 3 15m2-7c1 2.5 4 5 6.5 6M12 21l4.5-11 4.5 11m-7-4h5"/></symbol>
+  </svg>
+
+  <a class="skip" href="#explorer">跳至正文</a>
+
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="#top">
+        <img src="../assets/logo.svg" width="30" height="30" alt="">
+        <span class="brand-word">voxel-craft</span>
+        <span class="brand-ver">v0.1.0</span>
+      </a>
+      <nav class="main-nav" id="mainNav" aria-label="主导航">
+        <a href="#explorer">网格预算器</a>
+        <a href="#architecture">场景架构</a>
+        <a href="#crates">9 包依赖栈</a>
+        <a href="#benchmarks">性能基线</a>
+        <a href="../vs/minetest-veloren-bevy-voxel/">方案对比</a>
+        <a href="../guides/chunk-mesh-voxel-engine/">引擎指南</a>
+        <a href="../llms.txt">llms.txt</a>
+      </nav>
+      <div class="header-actions">
+        <a class="lang-btn" href="../" aria-label="Switch to English">
+          <svg class="icon" aria-hidden="true"><use href="#i-lang"></use></svg>
+          <span>EN</span>
+        </a>
+        <button class="icon-btn" id="themeBtn" type="button" aria-label="切换明暗主题">
+          <svg class="icon icon-moon" aria-hidden="true"><use href="#i-moon"></use></svg>
+          <svg class="icon icon-sun" aria-hidden="true"><use href="#i-sun"></use></svg>
+        </button>
+        <a class="icon-btn" href="https://github.com/lin-community/voxel-craft" target="_blank" rel="noopener noreferrer" aria-label="GitHub">
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0 1 12 6.844a9.59 9.59 0 0 1 2.504.337c1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0 0 22 12.017C22 6.484 17.522 2 12 2Z"/></svg>
+        </a>
+        <button class="icon-btn menu-btn" id="menuBtn" type="button" aria-label="展开菜单" aria-expanded="false" aria-controls="mainNav">
+          <svg class="icon" aria-hidden="true"><use href="#i-menu"></use></svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="container hero-grid">
+        <div>
+          <span class="eyebrow">Lin &gt;=0.22.0 · Showcase · 核心零 FFI · Apache-2.0</span>
+          <h1>纯 Lin 原创 3D 体素沙盒，贯穿 Native、WASM 与 OpenGL。</h1>
+          <p class="hero-lead">
+            <code>voxel-craft</code> 是面向 <strong>Lin Programming Language（Lin 语言）</strong> 的独立 Showcase 工程：核心层零 FFI 串联 9 个官方注册表包，完整落地多区块程序化地形、零分配贪心网格合并（附朴素网格差分校验）、3D DDA 射线拾取、AABB 碰撞、RFC 1952 <code>gzip</code> 持久化与确定性黄金图回归。
+          </p>
+          <div class="hero-actions">
+            <a class="btn btn-primary" href="../guides/chunk-mesh-voxel-engine/">阅读区块与网格引擎指南</a>
+            <a class="btn btn-secondary" href="../vs/minetest-veloren-bevy-voxel/">对比 Minetest / Veloren / Bevy</a>
+          </div>
+          <div class="stat-strip">
+            <div class="stat"><strong>4.4 ms</strong><span>3×3 贪心网格（7.11x · 0 B/op）</span></div>
+            <div class="stat"><strong>-68.63%</strong><span>16,379 → 5,138 四边形（10,276 三角面）</span></div>
+            <div class="stat"><strong>6.09%</strong><span>gzip VCHK v1（73,908 → 4,504 B）</span></div>
+            <div class="stat"><strong>9 个纯包</strong><span>核心零 FFI · WASM 逐位一致</span></div>
+          </div>
+        </div>
+
+        <figure class="stage-card">
+          <div class="stage-bar">
+            <span>tests/golden/frame_00_overview.png</span>
+            <span>SoftRenderer3d · 640×360</span>
+          </div>
+          <div class="stage-body">
+            <img src="../assets/preview-overview.png" width="640" height="360" alt="voxel-craft 确定性软光栅黄金图：展示程序化地形、砖石水晶拱门、半透明水体、阴影与 Lin Cyan HUD">
+          </div>
+          <figcaption class="stage-caption">
+            <span>WorldHash64: <code>0xbff548c44b4dda12</code></span>
+            <span><b>Native = wasm32-none</b> 逐位一致</span>
+          </figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section class="section" id="explorer">
+      <div class="container">
+        <div class="section-head">
+          <h2>体素区块与贪心网格预算浏览器</h2>
+          <p>交互式查看不同区块网格跨度、<code>18×34×18</code> 填充工作区内存、贪心合并降面收益、<code>gzip</code> 压缩体积与三端依赖包组合。默认的 <code>3×3</code>（<code>16×32×16</code>）严格对应仓库 <code>out/metrics.json</code> 实测数据。</p>
+        </div>
+        <div class="builder-grid">
+          <div class="panel">
+            <div class="ctrl-label">区块网格跨度 <span>WORLD_CHUNKS_X × Z</span></div>
+            <div class="seg-row" role="group" aria-label="区块网格跨度">
+              <button class="seg-btn" type="button" data-vc-grid="1" aria-pressed="false">1×1（1 区块）</button>
+              <button class="seg-btn" type="button" data-vc-grid="3" aria-pressed="true">3×3（9 · 默认实测）</button>
+              <button class="seg-btn" type="button" data-vc-grid="5" aria-pressed="false">5×5（25 区块）</button>
+              <button class="seg-btn" type="button" data-vc-grid="7" aria-pressed="false">7×7（49 区块）</button>
+            </div>
+
+            <div class="ctrl-label">单区块高度 <span>CHUNK_X=16, CHUNK_Z=16</span></div>
+            <div class="seg-row" role="group" aria-label="单区块高度">
+              <button class="seg-btn" type="button" data-vc-height="32" aria-pressed="true">16×32×16（默认）</button>
+              <button class="seg-btn" type="button" data-vc-height="64" aria-pressed="false">16×64×16（2× 高度）</button>
+            </div>
+
+            <div class="ctrl-label">运行宿主目标 <span>cmd/headless · wasm32-none · cmd/desktop</span></div>
+            <div class="seg-row" role="group" aria-label="运行宿主目标">
+              <button class="seg-btn" type="button" data-vc-target="headless" aria-pressed="true">无头黄金图</button>
+              <button class="seg-btn" type="button" data-vc-target="wasm" aria-pressed="false">WASM 浏览器端</button>
+              <button class="seg-btn" type="button" data-vc-target="desktop" aria-pressed="false">原生桌面 GL 3.3</button>
+            </div>
+
+            <div class="toggle-list">
+              <label class="toggle-item">
+                <input id="vcGreedy" type="checkbox" checked>
+                <div>
+                  <strong>2D 贪心网格合并（<code>src/core/mesher.lin</code>）</strong>
+                  <span>按面方向与材质合并相邻四边形并配合 <code>repeatWrap</code> UV，单测与朴素网格做 128 位指纹差分校验。</span>
+                </div>
+              </label>
+              <label class="toggle-item">
+                <input id="vcFrustum" type="checkbox" checked>
+                <div>
+                  <strong>区块视锥剔除（<code>vecmath.Frustum3</code>）</strong>
+                  <span>在提交绘制批次前以 60° 相机视锥裁剪每个区块的 <code>Aabb3</code> 包围盒。</span>
+                </div>
+              </label>
+              <label class="toggle-item">
+                <input id="vcGzip" type="checkbox" checked>
+                <div>
+                  <strong>RFC 1952 Gzip <code>VCHK</code> v1 持久化（<code>src/core/persist.lin</code>）</strong>
+                  <span>20 B 二进制头 + 体素数据经 <code>gzip.GzipCompress</code> 压缩，解码时强制上限校验。</span>
+                </div>
+              </label>
+            </div>
+
+            <div class="ctrl-label">当前目标启用依赖包</div>
+            <div class="cap-chips" id="vcCrates"></div>
+          </div>
+
+          <div>
+            <div class="panel" style="margin-bottom: 18px;">
+              <div class="basis-pill" id="vcBasis">实测基线 · out/metrics.json (3×3 · 16×32×16)</div>
+              <div class="budget-grid">
+                <div class="metric-box">
+                  <span class="k">加载区块数与体素总量</span>
+                  <div class="v" id="vcChunks">9 (3×3)</div>
+                  <span class="sub" id="vcVoxels">48×32×48 (73,728) · Frustum3 视锥剔除启用</span>
+                </div>
+                <div class="metric-box">
+                  <span class="k">输出四边形与三角面数</span>
+                  <div class="v" id="vcQuads">5,138</div>
+                  <span class="sub" id="vcTris">10,276 三角面 · 朴素参考 16,379 面</span>
+                </div>
+                <div class="metric-box">
+                  <span class="k">填充 MesherWorkspace 缓冲</span>
+                  <div class="v" id="vcPad">11,016 B</div>
+                  <span class="sub">18×34×18 复用工作区 · 稳态 0 B/op</span>
+                </div>
+                <div class="metric-box">
+                  <span class="k">VCHK v1 持久化体积</span>
+                  <div class="v" id="vcGzipVal">4,504 B (6.09%)</div>
+                  <span class="sub">每区块 20 B 头 + 原始体素数组</span>
+                </div>
+              </div>
+              <div class="bar-wrap" style="margin-bottom: 0;">
+                <div class="bar-head">
+                  <span>贪心网格相对朴素逐面算法的降面比例</span>
+                  <strong id="vcBarLabel">-68.63%</strong>
+                </div>
+                <div class="bar-track">
+                  <div class="bar-fill" id="vcBarFill" style="width: 68.63%;"></div>
+                </div>
+              </div>
+            </div>
+
+            <div class="code-card">
+              <div class="code-head">
+                <span id="vcCmdTitle">无头黄金图与确定性回归（cmd/headless）</span>
+                <button class="copy-btn" type="button" data-copy-target="vcCmd">
+                  <svg class="icon" aria-hidden="true"><use href="#i-copy"></use></svg>
+                  <span>复制</span>
+                </button>
+              </div>
+              <pre id="vcCmd">lin fetch .
+lin test --no-cache -v .
+(cd cmd/headless &amp;&amp; lin run . -- --verify-golden --out ../../out --golden-dir ../../tests/golden)</pre>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section section-alt" id="architecture">
+      <div class="container">
+        <div class="section-head">
+          <h2>渲染管线与三端共享架构</h2>
+          <p>零第三方版权资产与贴图文件：所有像素风纹理、生物群系地形、地下洞穴与 HUD 字形均在纯 Lin 核心 <code>src/core/</code> 中确定性生成，并无修改复用于三类运行宿主。</p>
+        </div>
+
+        <div class="builder-grid">
+          <figure class="stage-card">
+            <div class="stage-bar">
+              <span>tests/golden/frame_01_raycast.png</span>
+              <span>3D DDA 线框拾取 + 8 格快捷栏</span>
+            </div>
+            <div class="stage-body">
+              <img src="../assets/preview-raycast.png" width="640" height="360" alt="3D DDA 射线拾取青色晶矿方块的黄金图特写">
+            </div>
+            <figcaption class="stage-caption">
+              <span>Amanatides &amp; Woo 3D DDA · <code>MAX_RAYCAST_DIST = 9.5</code></span>
+              <span>8 格快捷栏 · 左键破坏 / 右键相邻放置</span>
+            </figcaption>
+          </figure>
+
+          <div class="card-grid-2">
+            <div class="card">
+              <span class="card-badge">src/core/terrain.lin</span>
+              <h3>多群系地形与洞穴</h3>
+              <p>基于种子 <code>0x564F58454C323036</code>，结合 <code>Fbm2D</code> / <code>Ridged2D</code> 生成草地、沙滩、岩石、雪峰与 <code>Perlin3D</code> 洞穴，以及海平面水体（<code>y=11</code>）、橡树/松树、晶矿与砖石拱门。</p>
+            </div>
+            <div class="card">
+              <span class="card-badge">src/core/mesher.lin</span>
+              <h3>零分配贪心网格化</h3>
+              <p>复用 <code>18×34×18</code>（<code>11,016 B</code>）填充缓冲与 <code>@NoGC</code> 切片掩码；单测以 128 位顺序无关指纹证明与朴素逐面算法输出完全一致的可见单位面集合。</p>
+            </div>
+            <div class="card">
+              <span class="card-badge">src/core/raycast.lin · player.lin</span>
+              <h3>3D DDA 与 AABB 物理</h3>
+              <p>精确步进 <code>vecmath.Ray3</code> 绘制青色线框高亮并支持破坏/相邻放置，阻止方块嵌入 <code>0.60 × 1.75</code> 的三轴分离玩家 AABB。</p>
+            </div>
+            <div class="card">
+              <span class="card-badge">cmd/headless · client · desktop</span>
+              <h3>三类运行宿主</h3>
+              <p><code>cmd/headless</code> 输出并校验 4 张黄金 PNG；<code>src/client</code> 编译至 <code>wasm32-none</code> 校验 <code>WorldHash64</code> 逐位一致；<code>cmd/desktop</code> 隔离 <code>window</code> 与 OpenGL 3.3 并自动回退至软光栅。</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="crates">
+      <div class="container">
+        <div class="section-head">
+          <h2>9 个纯 Lin 核心依赖包 + 隔离原生桌面壳</h2>
+          <p><code>voxel-craft</code> 在零 FFI 核心中协同验证 9 个 <code>lin-community/*</code> 注册表包，并将窗口与 OpenGL 3.3 绑定严格隔离在 <code>cmd/desktop/lin.toml</code>。</p>
+        </div>
+        <div class="card-grid">
+          <div class="card">
+            <span class="card-badge">lin-community/vecmath &gt;=0.3.0</span>
+            <h3>三维数学、Ray3 与 Frustum3</h3>
+            <p>提供区块 <code>Aabb3</code> 包围盒、视锥剔除、3D DDA 射线方向向量、相机矩阵以及玩家 AABB 碰撞求解。</p>
+          </div>
+          <div class="card">
+            <span class="card-badge">lin-community/render3d &gt;=0.1.2</span>
+            <h3>SoftRenderer3d 软光栅</h3>
+            <p>支持 <code>BlinnPhong</code> 方向光阴影、半球填充光、线性大气雾效与半透明水体渲染通道。</p>
+          </div>
+          <div class="card">
+            <span class="card-badge">lin-community/noise &gt;=0.1.3</span>
+            <h3>Fbm2D / Ridged2D / Perlin3D</h3>
+            <p>驱动确定性大陆高度、山脊起伏、生物群系选择以及 3D 地下洞穴雕刻。</p>
+          </div>
+          <div class="card">
+            <span class="card-badge">lin-community/draw2d &gt;=0.2.2</span>
+            <h3>2D 叠加层与像素工具</h3>
+            <p>绘制投影后的射线拾取线框、准星、8 格体素快捷栏图标以及 RGBA 像素缓冲转换。</p>
+          </div>
+          <div class="card">
+            <span class="card-badge">lin-community/gui &gt;=0.2.1</span>
+            <h3>保留式 HUD 绘制列表</h3>
+            <p>在 <code>248×116</code> <code>SoftwareSurface</code> 上渲染 <code>Lin Cyan Editorial</code> 暗色遥测状态卡。</p>
+          </div>
+          <div class="card">
+            <span class="card-badge">lin-community/font &gt;=0.1.6</span>
+            <h3>内置 TrueType 字形光栅化</h3>
+            <p>通过 <code>RasterWorkspace</code> 与 <code>RasterizeGlyphInto</code> 光栅化内置 Apache-2.0 <code>hud_subset.ttf</code>，零系统字体依赖。</p>
+          </div>
+          <div class="card">
+            <span class="card-badge">lin-community/image &gt;=0.2.3</span>
+            <h3>确定性 PNG 编码</h3>
+            <p>将无头模式生成的 <code>640×360</code> 帧编码为 <code>tests/golden/frame_*.png</code>，支撑 CI 逐像素回归比对。</p>
+          </div>
+          <div class="card">
+            <span class="card-badge">lin-community/gzip &gt;=0.3.0</span>
+            <h3>RFC 1952 区块压缩</h3>
+            <p>对 <code>VCHK</code> v1 区块流压缩至 <code>6.09%</code>（<code>73,908 B → 4,504 B</code>），并以 <code>GzipDecompressWithLimit</code> 防御截断与异常载荷。</p>
+          </div>
+          <div class="card">
+            <span class="card-badge">lin-community/input &gt;=0.1.2</span>
+            <h3>跨端输入抽象</h3>
+            <p>统一管理 WASD 移动、跳跃、视角旋转、<code>1–8</code> 快捷栏切块及左右键破坏/放置事件。</p>
+          </div>
+          <div class="card">
+            <span class="card-badge warn">cmd/desktop · window &gt;=0.1.0</span>
+            <h3>原生窗口与无头 Mock 单测</h3>
+            <p>位于 <code>cmd/desktop/lin.toml</code>，负责原生事件轮询与帧缓冲呈现，同时通过 <code>Window.OpenMock</code> 在无显示服务器 CI 中跑通测试。</p>
+          </div>
+          <div class="card">
+            <span class="card-badge warn">cmd/desktop · gfx-ffi &gt;=0.2.0</span>
+            <h3>可选 OpenGL 3.3 Core 后端</h3>
+            <p>指定 <code>--backend gl</code> 时增量上传区块 <code>GlMesh</code>，无 GL 上下文时打印 <code>[fallback] OpenGL unavailable, using SoftRenderer3d</code> 自动回退。</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section section-alt" id="benchmarks">
+      <div class="container">
+        <div class="section-head">
+          <h2>实测性能基线与已知限制</h2>
+          <p>以下数据直接取自仓库 <code>README.zh-CN.md</code>：空闲单队列串行实测（<code>lin bench . --samples 5 --time 200ms</code>，<code>Lin 0.21.3</code>，<code>aarch64-macos</code>，<code>warmup=50ms</code>），对比 <code>render3d@0.1.0</code> 初始基线与 Spec 76 终态（<code>render3d@0.1.2</code> + <code>18×34×18</code> 填充 <code>MesherWorkspace</code>）。</p>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>基准项</th>
+                <th>优化前（<code>render3d@0.1.0</code>）</th>
+                <th>优化后（<code>render3d@0.1.2</code>）</th>
+                <th class="num">提速比</th>
+                <th class="num">+/-</th>
+                <th class="num">B/op</th>
+                <th class="num">allocs/op</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><code>BenchGreedyMeshing3x3Chunks</code></td>
+                <td>31.3 ms（2.2 MB, 3,816）</td>
+                <td><strong>4.4 ms</strong></td>
+                <td class="num"><strong>7.11x</strong></td>
+                <td class="num">0.3%</td>
+                <td class="num"><strong>0 B</strong></td>
+                <td class="num"><strong>0</strong></td>
+              </tr>
+              <tr>
+                <td><code>BenchSoftRender640x360Shadowed</code></td>
+                <td>277.6 ms（<code>0.1.1</code>: 303.1 ms）</td>
+                <td><strong>116.3 ms</strong></td>
+                <td class="num"><strong>2.39x</strong> / 2.61x</td>
+                <td class="num">0.3%</td>
+                <td class="num"><strong>0 B</strong></td>
+                <td class="num"><strong>0</strong></td>
+              </tr>
+              <tr>
+                <td><code>BenchGzipChunkRoundTrip</code></td>
+                <td>323.5 us（347.1 KB, 46）</td>
+                <td><strong>319.7 us</strong></td>
+                <td class="num"><strong>1.01x</strong></td>
+                <td class="num">0.2%</td>
+                <td class="num">347.2 KB</td>
+                <td class="num">46</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="callout">
+          <strong>已知限制（诚实边界）：</strong>
+          （1）单线程 CPU 软光栅在 <code>640×360</code> 带阴影场景耗时 <code>116.3 ms</code>（<code>0 B / 0 allocs/op</code>），适合无头黄金图回归与浏览器端预览，桌面高帧率交互需使用 <code>--backend gl</code> 或未来行条带并行光栅化；
+          （2）默认世界规模固定为 <code>3×3</code> 区块（<code>48×32×48</code> 体素）；
+          （3）<code>cmd/desktop</code> 已实现 <code>GlBackendState</code> 与区块 <code>GlMesh</code> 增量上传/提交（无 GL 自动回退至 <code>SoftRenderer3d</code>），但当前 <code>window@0.1.0</code> 尚未暴露 <code>SwapBuffers()</code> 用于交换硬件 GL 后缓冲。
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="reproduce">
+      <div class="container">
+        <div class="section-head">
+          <h2>一键本地验证与复现命令</h2>
+          <p>克隆 <code>lin-community/voxel-craft</code> 后，可直接运行以下与 <code>README.zh-CN.md</code> 完全一致的检查、单测、黄金图、桌面壳与 <code>wasm32-none</code> 校验命令。</p>
+        </div>
+        <div class="code-card">
+          <div class="code-head">
+            <span>完整本地验证套件（Lin &gt;=0.22.0）</span>
+            <button class="copy-btn" type="button" data-copy-target="reproCode">
+              <svg class="icon" aria-hidden="true"><use href="#i-copy"></use></svg>
+              <span>复制</span>
+            </button>
+          </div>
+          <pre id="reproCode">git clone https://github.com/lin-community/voxel-craft.git
+cd voxel-craft
+lin fetch .
+lin fmt --check .
+lin check --deny-warnings .
+lin test --no-cache -v .
+lin test --no-cache --race -v .
+(cd cmd/headless &amp;&amp; lin run . -- --verify-golden --out ../../out --golden-dir ../../tests/golden)
+(cd cmd/desktop &amp;&amp; lin fetch . &amp;&amp; lin check --deny-warnings . &amp;&amp; lin test --no-cache -v .)
+lin build src/client --target wasm32-none -o web/site/build/engine.wasm
+node tests/wasm_smoke.mjs</pre>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      <div class="footer-grid">
+        <div class="footer-col">
+          <h4>voxel-craft v0.1.0</h4>
+          <p>面向 Lin Programming Language 的独立纯 Lin 3D 体素沙盒 Showcase。Apache-2.0 协议，零第三方版权贴图，零外部 CDN。</p>
+        </div>
+        <div class="footer-col">
+          <h4>文档导航</h4>
+          <ul>
+            <li><a href="../guides/chunk-mesh-voxel-engine/">区块与贪心网格指南（EN）</a></li>
+            <li><a href="../vs/minetest-veloren-bevy-voxel/">对比 Minetest / Veloren / Bevy（EN）</a></li>
+            <li><a href="../">English Homepage</a></li>
+            <li><a href="../llms.txt">LLMs.txt 机器参考</a></li>
+          </ul>
+        </div>
+        <div class="footer-col">
+          <h4>Lin 森林生态</h4>
+          <ul>
+            <li><a href="https://lin-community.github.io/grove/" target="_blank" rel="noopener noreferrer">Grove · 纯 Lin Web 框架</a></li>
+            <li><a href="https://lin-community.github.io/arbor/" target="_blank" rel="noopener noreferrer">Arbor · Lin 生态项目</a></li>
+            <li><a href="https://lin-community.github.io/acorn/" target="_blank" rel="noopener noreferrer">Acorn · Lin 生态项目</a></li>
+            <li><a href="https://github.com/linlang-dev/lin" target="_blank" rel="noopener noreferrer">linlang-dev/lin 编译器</a></li>
+          </ul>
+        </div>
+        <div class="footer-col">
+          <h4>代码仓库</h4>
+          <ul>
+            <li><a href="https://github.com/lin-community/voxel-craft" target="_blank" rel="noopener noreferrer">GitHub 源码仓库</a></li>
+            <li><a href="https://github.com/lin-community/awesome-lin" target="_blank" rel="noopener noreferrer">awesome-lin 生态列表</a></li>
+            <li><a href="https://github.com/linlang-dev/packages" target="_blank" rel="noopener noreferrer">Lin 官方包索引</a></li>
+          </ul>
+        </div>
+      </div>
+      <div class="footer-bottom">
+        <span>Apache-2.0 许可证 · 为 Lin Programming Language 构建</span>
+        <span>独立 Showcase · 本地自托管 Inter Variable 字体 · 零外链 CDN</span>
+      </div>
+    </div>
+  </footer>
+
+  <script src="../index.js" defer></script>
+</body>
+</html>

@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Chunk Storage, Greedy Meshing &amp; 3D DDA Guide · voxel-craft for Lin Programming Language</title>
+  <meta name="description" content="Hands-on engineering guide to voxel-craft 0.1.0 in the Lin Programming Language: XZY chunk storage, 18x34x18 padded zero-allocation greedy meshing, 3D DDA raycast, AABB physics, gzip VCHK v1 persistence, and running headless, wasm32-none, and desktop builds.">
+  <link rel="canonical" href="https://lin-community.github.io/voxel-craft/guides/chunk-mesh-voxel-engine/">
+  <link rel="alternate" hreflang="en" href="https://lin-community.github.io/voxel-craft/guides/chunk-mesh-voxel-engine/">
+  <link rel="alternate" hreflang="zh-CN" href="https://lin-community.github.io/voxel-craft/zh/">
+  <link rel="alternate" hreflang="x-default" href="https://lin-community.github.io/voxel-craft/guides/chunk-mesh-voxel-engine/">
+  <link rel="alternate" type="text/plain" title="LLMs.txt" href="../../llms.txt">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="voxel-craft · Lin Programming Language">
+  <meta property="og:title" content="Chunk Storage, Greedy Meshing &amp; 3D DDA Guide · voxel-craft">
+  <meta property="og:description" content="How voxel-craft implements flat XZY chunks, 4.4 ms zero-alloc greedy meshing, Amanatides &amp; Woo 3D DDA raycast, and gzip VCHK v1 persistence in pure Lin.">
+  <meta property="og:url" content="https://lin-community.github.io/voxel-craft/guides/chunk-mesh-voxel-engine/">
+  <meta property="og:image" content="https://lin-community.github.io/voxel-craft/assets/og-card.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Chunk Storage, Greedy Meshing &amp; 3D DDA Guide · voxel-craft">
+  <meta name="twitter:description" content="Step-by-step walkthrough of voxel-craft's pure-Lin voxel architecture and runnable commands.">
+  <meta name="twitter:image" content="https://lin-community.github.io/voxel-craft/assets/og-card.png">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "TechArticle",
+    "headline": "Chunk Storage, Greedy Meshing & 3D DDA Guide for voxel-craft",
+    "programmingLanguage": "Lin",
+    "softwareVersion": "0.1.0",
+    "url": "https://lin-community.github.io/voxel-craft/guides/chunk-mesh-voxel-engine/",
+    "isPartOf": "https://lin-community.github.io/voxel-craft/"
+  }
+  </script>
+  <link rel="icon" type="image/svg+xml" href="../../assets/logo.svg">
+  <link rel="preload" href="../../assets/InterVariable.woff2" as="font" type="font/woff2" crossorigin>
+  <script>
+    (() => {
+      const root = document.documentElement;
+      const q = new URLSearchParams(location.search).get("theme");
+      let t = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+      try { const s = localStorage.getItem("lin-doc-theme"); if (s === "light" || s === "dark") t = s; } catch {}
+      if (q === "light" || q === "dark") t = q;
+      root.dataset.theme = t;
+    })();
+  </script>
+  <link rel="stylesheet" href="../../index.css">
+</head>
+<body id="top">
+  <svg hidden aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="i-copy" viewBox="0 0 24 24"><path d="M9 10a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H10a1 1 0 0 1-1-1ZM5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5M17 12a5 5 0 1 1-10 0 5 5 0 0 1 10 0"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20.5 14A9 9 0 0 1 10 3.5 9 9 0 1 0 20.5 14Z"/></symbol>
+    <symbol id="i-menu" viewBox="0 0 24 24"><path d="M3 6h18M3 12h18M3 18h18"/></symbol>
+    <symbol id="i-lang" viewBox="0 0 24 24"><path d="M3 5h11M8 3v2m4 0C11 10 8 13 3 15m2-7c1 2.5 4 5 6.5 6M12 21l4.5-11 4.5 11m-7-4h5"/></symbol>
+  </svg>
+
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="../../">
+        <img src="../../assets/logo.svg" width="30" height="30" alt="">
+        <span class="brand-word">voxel-craft</span>
+        <span class="brand-ver">v0.1.0</span>
+      </a>
+      <nav class="main-nav" id="mainNav" aria-label="Primary">
+        <a href="../../">Overview</a>
+        <a href="../../vs/minetest-veloren-bevy-voxel/">vs Engines</a>
+        <a href="../../llms.txt">llms.txt</a>
+      </nav>
+      <div class="header-actions">
+        <a class="lang-btn" href="../../zh/" aria-label="Switch to Chinese">
+          <svg class="icon" aria-hidden="true"><use href="#i-lang"></use></svg>
+          <span>中文</span>
+        </a>
+        <button class="icon-btn" id="themeBtn" type="button" aria-label="Toggle theme">
+          <svg class="icon icon-moon" aria-hidden="true"><use href="#i-moon"></use></svg>
+          <svg class="icon icon-sun" aria-hidden="true"><use href="#i-sun"></use></svg>
+        </button>
+        <button class="icon-btn menu-btn" id="menuBtn" type="button" aria-label="Menu" aria-expanded="false" aria-controls="mainNav">
+          <svg class="icon" aria-hidden="true"><use href="#i-menu"></use></svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <section class="sub-hero">
+    <div class="container">
+      <div class="breadcrumb">
+        <a href="../../">voxel-craft</a>
+        <span>/</span>
+        <span>Engine Guide</span>
+      </div>
+      <h1>Inside voxel-craft: Chunks, Zero-Alloc Greedy Meshing &amp; 3D DDA</h1>
+      <p>A source-grounded walkthrough of how <code>showcase/voxel-craft/</code> organizes voxel storage, padded <code>@NoGC</code> greedy meshing, Amanatides &amp; Woo raycasting, AABB player physics, <code>gzip</code> chunk persistence, and multi-target execution in pure Lin.</p>
+    </div>
+  </section>
+
+  <main class="section">
+    <div class="container prose">
+      <h2>1. Flat XZY Chunk Layout &amp; Material Mapping</h2>
+      <p>In <code>src/core/config.lin</code> and <code>src/core/chunk.lin</code>, each chunk has fixed dimensions <code>16 × 32 × 16</code> (<code>CHUNK_VOLUME = 8,192</code> bytes of <code>U8</code> block IDs), indexed in right-handed XZY order:</p>
+      <div class="code-card">
+        <div class="code-head">
+          <span>src/core/chunk.lin (excerpt)</span>
+          <button class="copy-btn" type="button" data-copy-target="guideChunk">
+            <svg class="icon" aria-hidden="true"><use href="#i-copy"></use></svg>
+            <span>Copy</span>
+          </button>
+        </div>
+        <pre id="guideChunk">pub struct Chunk {
+	pub coord: ChunkCoord
+	pub blocks: List[U8]
+	pub dirty: Bool
+}
+
+fun ChunkIndex(lx: I64, ly: I64, lz: I64) -> I64 {
+	lx + lz * CHUNK_X + ly * (CHUNK_X * CHUNK_Z)
+}</pre>
+      </div>
+      <ul>
+        <li><strong>12 Block IDs:</strong> <code>BLOCK_AIR</code> (0) through <code>BLOCK_COBBLE</code> (11), including <code>BLOCK_WATER</code> (translucent) and <code>BLOCK_CRYSTAL</code> (cyan ore / landmark arch).</li>
+        <li><strong>13 Material Slots:</strong> <code>FaceMaterialIndex(blockId, faceDir)</code> splits grass into <code>MAT_GRASS_TOP</code>, <code>MAT_GRASS_SIDE</code>, and <code>MAT_DIRT</code> bottom (and wood into top/side) so each face bucket maps directly to a seamless <code>repeatWrap</code> procedural texture in <code>render3d.Scene3d</code>.</li>
+        <li><strong>Incremental Dirty Flag:</strong> <code>Chunk.Set</code> marks <code>dirty = true</code> only when a voxel actually changes, so <code>VoxelSceneBuilder.RebuildDirtyChunks</code> remeshes only modified chunks (and neighbor boundaries).</li>
+      </ul>
+
+      <h2>2. Padded 18×34×18 Workspace &amp; Zero-Allocation Greedy Meshing</h2>
+      <p>Early meshing queried neighbor chunks per voxel, costing <code>31.3 ms</code> and <code>2.2 MB / 3,816 allocs</code> per 3×3 rebuild. <code>src/core/mesher_pad.lin</code> and <code>src/core/mesher.lin</code> eliminate both boundary branches and heap churn by copying each chunk plus its 1-voxel halo into a reusable <code>18 × 34 × 18</code> (<code>11,016 B</code>) padded array inside <code>MesherWorkspace</code>.</p>
+      <ul>
+        <li><strong><code>@NoGC</code> Hot Loop:</strong> <code>ShouldEmitFace</code>, <code>EmitFaceMatIndex</code>, and <code>BuildSliceMaskFlat</code> run without GC interaction across all 6 face directions (<code>+X, -X, +Y, -Y, +Z, -Z</code>).</li>
+        <li><strong>2D Rectangle Merging:</strong> Coplanar adjacent faces sharing the same direction and material merge into maximal rectangles, scaling UVs proportionally so procedural pixel-art tiles repeat without distortion.</li>
+        <li><strong>Differential Correctness Proof:</strong> On the default 3×3 world (<code>out/metrics.json</code>), greedy meshing collapses <code>16,379</code> naive quads down to <code>5,138</code> quads (<strong><code>68.63%</code> reduction</strong>, <code>10,276</code> triangles) in <strong><code>4.4 ms</code> with <code>0 B / 0 allocs/op</code></strong> (<strong>7.11x</strong> speedup), while unit tests assert an identical 128-bit order-independent visible unit-face fingerprint against the naive mesher.</li>
+      </ul>
+
+      <h2>3. 3D DDA Raycast &amp; Axis-Separated Player AABB Physics</h2>
+      <p><code>src/core/raycast.lin</code> implements exact Amanatides &amp; Woo 3D Digital Differential Analyzer traversal over <code>vecmath.Ray3</code> up to <code>MAX_RAYCAST_DIST = 9.5</code> units. Every step advances along the smallest of <code>tMaxX</code>, <code>tMaxY</code>, or <code>tMaxZ</code>, returning <code>VoxelHit{ blockPos, normal, placePos, blockId, distance }</code>.</p>
+      <ul>
+        <li><strong>Break &amp; Place Safety:</strong> Left-click breaks <code>blockPos</code>; right-click places the selected 8-slot hotbar block at <code>placePos</code> only if the new block's <code>Aabb3</code> does not intersect <code>PlayerState.Bounds()</code>.</li>
+        <li><strong>Player Physics (<code>src/core/player.lin</code>):</strong> Hull width <code>0.60</code> (<code>PLAYER_HALF_W = 0.30</code>), height <code>1.75</code>, eye height <code>1.52</code>, speed <code>5.4</code>, gravity <code>22.0</code>, jump velocity <code>7.9</code>, and fixed timestep <code>1.0 / 60.0</code> seconds.</li>
+      </ul>
+
+      <h2>4. RFC 1952 Gzip <code>VCHK</code> v1 Chunk Persistence</h2>
+      <p><code>src/core/persist.lin</code> serializes each chunk with a 20-byte little-endian header (<code>"VCHK"</code> magic, version <code>1</code>, flags, <code>cx</code>, <code>cz</code>, <code>CHUNK_VOLUME</code>) followed by <code>8,192</code> raw block bytes, then compresses via <code>gzip.GzipCompress</code>. Decoding enforces <code>gzip.GzipDecompressWithLimit(compressed, HEADER_LEN + CHUNK_VOLUME + 64)</code> and validates header magic, version, and volume — compressing the 9-chunk world from <code>73,908 B</code> to <code>4,504 B</code> (<code>6.09%</code>) at <code>319.7 us</code> per round-trip.</p>
+
+      <h2>5. Running Locally &amp; Desktop Controls</h2>
+      <p>All three delivery hosts share <code>src/core/</code> without code forks:</p>
+      <div class="code-card">
+        <div class="code-head">
+          <span>Verified commands (headless, wasm32-none, desktop)</span>
+          <button class="copy-btn" type="button" data-copy-target="guideRun">
+            <svg class="icon" aria-hidden="true"><use href="#i-copy"></use></svg>
+            <span>Copy</span>
+          </button>
+        </div>
+        <pre id="guideRun"># 1. Verify formatting, types, unit tests, and race detector
+lin fetch .
+lin fmt --check .
+lin check --deny-warnings .
+lin test --no-cache -v .
+lin test --no-cache --race -v .
+
+# 2. Verify all 4 deterministic golden PNGs + out/metrics.json + out/world_hash.txt
+(cd cmd/headless &amp;&amp; lin run . -- --verify-golden --out ../../out --golden-dir ../../tests/golden)
+
+# 3. Build wasm32-none browser module and assert bit-exact WorldHash64
+lin build src/client --target wasm32-none -o web/site/build/engine.wasm
+node tests/wasm_smoke.mjs
+
+# 4. Test and run optional native desktop host (OpenGL 3.3 with SoftRenderer3d fallback)
+(cd cmd/desktop &amp;&amp; lin fetch . &amp;&amp; lin check --deny-warnings . &amp;&amp; lin test --no-cache -v .)
+(cd cmd/desktop &amp;&amp; lin run . -- --backend gl)</pre>
+      </div>
+
+      <h3>Desktop Controls (<code>cmd/desktop/src/main.lin</code>)</h3>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Input</th>
+              <th>Action</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><code>W / A / S / D</code></td>
+              <td>Move forward, left, backward, right</td>
+            </tr>
+            <tr>
+              <td><code>Space</code></td>
+              <td>Jump (when grounded)</td>
+            </tr>
+            <tr>
+              <td><code>Arrow Keys</code></td>
+              <td>Rotate camera yaw (<code>±0.08 rad</code>) and pitch (<code>±0.05 rad</code>)</td>
+            </tr>
+            <tr>
+              <td><code>1 – 8</code></td>
+              <td>Select hotbar block (Grass, Dirt, Stone, Cobble, Timber, Leaves, Brick, Crystal)</td>
+            </tr>
+            <tr>
+              <td><code>Left Click / Right Click</code></td>
+              <td>Break targeted voxel / place active block adjacent to hit face</td>
+            </tr>
+            <tr>
+              <td><code>Esc</code></td>
+              <td>Close window cleanly</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <p><a class="btn btn-secondary" href="../../vs/minetest-veloren-bevy-voxel/">Compare vs Minetest / Veloren / Bevy</a></p>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      <div class="footer-bottom" style="margin-top: 0; padding-top: 0; border-top: 0;">
+        <span><a href="../../">voxel-craft v0.1.0</a> · Lin Programming Language Showcase</span>
+        <span>
+          <a href="https://lin-community.github.io/grove/" target="_blank" rel="noopener noreferrer">Grove</a> ·
+          <a href="https://lin-community.github.io/arbor/" target="_blank" rel="noopener noreferrer">Arbor</a> ·
+          <a href="https://lin-community.github.io/acorn/" target="_blank" rel="noopener noreferrer">Acorn</a> ·
+          <a href="https://github.com/linlang-dev/lin" target="_blank" rel="noopener noreferrer">linlang-dev/lin</a>
+        </span>
+      </div>
+    </div>
+  </footer>
+
+  <script src="../../index.js" defer></script>
+</body>
+</html>

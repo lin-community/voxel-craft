@@ -1,0 +1,77 @@
+# voxel-craft — Pure-Lin 3D Voxel Sandbox Showcase
+
+> Standalone showcase repository for the Lin Programming Language (`lin >= 0.22.0`). Not registered in `linlang-dev/packages`. Zero third-party game IP or copyrighted textures; all block textures are procedurally generated at runtime.
+
+- Version: `0.1.0`
+- License: `Apache-2.0`
+- Repository: https://github.com/lin-community/voxel-craft
+- Website (EN): https://lin-community.github.io/voxel-craft/
+- Website (ZH): https://lin-community.github.io/voxel-craft/zh/
+- Comparison: https://lin-community.github.io/voxel-craft/vs/minetest-veloren-bevy-voxel/
+- Architecture Guide: https://lin-community.github.io/voxel-craft/guides/chunk-mesh-voxel-engine/
+
+## Summary
+
+`voxel-craft` is an original 3D voxel sandbox built in pure Lin (zero FFI in the core engine) uniting 9 official `lin-community` registry packages (`vecmath`, `render3d`, `noise`, `draw2d`, `gui`, `font`, `image`, `gzip`, `input`) with deterministic golden PNG rendering (`cmd/headless`), a `wasm32-none` browser target (`src/client` + `web/`), and an isolated optional native desktop host (`cmd/desktop`) using `window` and `gfx-ffi` (OpenGL 3.3 Core with graceful fallback to `SoftRenderer3d`).
+
+## Core Architecture & Source Layout
+
+- `src/core/config.lin`: Logical dimensions (`640x360` soft raster, `1280x720` GL), chunk geometry (`16x32x16` = `8,192` voxels/chunk, default `3x3` = `48x32x48` world), 12 block IDs (`BLOCK_AIR`..`BLOCK_COBBLE`), 13 material slots (`MAT_GRASS_TOP`..`MAT_COBBLE`), `Lin Cyan Editorial` / MidnightDark palette tokens, and `VoxelError`.
+- `src/core/chunk.lin`: Flat XZY-packed `Chunk` (`x + z*16 + y*256`), dirty tracking, `vecmath.Aabb3` bounds, and `ChunkWorld`.
+- `src/core/terrain.lin`: Deterministic multi-chunk terrain via `noise.Fbm2D`, `noise.Ridged2D`, `noise.Perlin3D` cave carving, sea-level (`y=11`) translucent water, oak/pine trees, cyan crystal ore veins, and starter brick/crystal arch (`WORLD_SEED = 0x564F58454C323036`).
+- `src/core/mesher_pad.lin` & `src/core/mesher.lin`: Padded `18x34x18` (`11,016 B`) reusable `MesherWorkspace`, `@NoGC` slice mask generation, 2D greedy rectangle merging with seamless `repeatWrap` pixel-art UVs, and differential verification against a reference naive per-face mesher (128-bit order-independent visible unit-face fingerprint).
+- `src/core/raycast.lin`: Exact 3D DDA traversal (Amanatides & Woo) using `vecmath.Ray3` up to `9.5` world units for wireframe highlight, break, and adjacent place.
+- `src/core/player.lin`: Axis-separated player AABB collision (`0.60 x 1.75` hull, eye height `1.52`, gravity `22.0`, jump `7.9`), first-person camera (`60 deg` FOV), and 8-slot hotbar.
+- `src/core/persist.lin`: RFC 1952 `gzip`-compressed `VCHK` v1 binary chunk codec (20-byte header + `CHUNK_VOLUME` block bytes) with `gzip.GzipDecompressWithLimit` bounds validation.
+- `src/core/renderer.lin`, `src/core/textures.lin`, `src/core/hud_gui.lin`: `render3d.Scene3d` assembly, `vecmath.Frustum3` chunk visibility culling, procedural textures, and `gui` + embedded Apache-2.0 `hud_subset.ttf` telemetry HUD.
+- `cmd/headless/src/main.lin`: Renders 4 deterministic golden PNG frames (`tests/golden/frame_*.png`), `out/metrics.json`, and `out/world_hash.txt`.
+- `src/client/main.lin` + `web/` + `tests/wasm_smoke.mjs`: `wasm32-none` target verifying bit-exact Native vs WASM `WorldHash64` (`0xbff548c44b4dda12`).
+- `cmd/desktop/src/main.lin` & `cmd/desktop/src/gl_backend.lin`: Isolated native window host (`window >=0.1.0`, `gfx-ffi >=0.2.0`) supporting `--backend gl` with automatic fallback to `SoftRenderer3d` and headless verification via `window.Window.OpenMock`.
+
+## Verified Metrics (`out/metrics.json` & `README.md`)
+
+- Default world: `9` chunks (`3x3`, `48x32x48` = `73,728` voxels)
+- Greedy quads vs Naive quads: `5,138` vs `16,379` (`68.63%` quad reduction; `10,276` triangles)
+- Gzip `VCHK` v1 persistence: `73,908 B` raw -> `4,504 B` compressed (`6.09%`)
+- Base `WorldHash64`: `0xbff548c44b4dda12` (bit-exact across Native & `wasm32-none`)
+- `BenchGreedyMeshing3x3Chunks` (`Lin 0.21.3`, `aarch64-macos`, `samples=5`, `time=200ms`): `31.3 ms` -> `4.4 ms` (`7.11x`, `0 B/op`, `0 allocs/op`, `+/- 0.3%`)
+- `BenchSoftRender640x360Shadowed`: `277.6 ms` (`render3d@0.1.0`) / `303.1 ms` (`render3d@0.1.1`) -> `116.3 ms` (`2.39x` / `2.61x`, `0 B/op`, `0 allocs/op`, `+/- 0.3%`)
+- `BenchGzipChunkRoundTrip`: `323.5 us` -> `319.7 us` (`1.01x`, `347.2 KB`, `46 allocs/op`, `+/- 0.2%`)
+
+## Dependencies
+
+Core (`lin.toml`, 9 pure-Lin crates):
+- `lin-community/vecmath >=0.3.0`
+- `lin-community/render3d >=0.1.2`
+- `lin-community/noise >=0.1.3`
+- `lin-community/draw2d >=0.2.2`
+- `lin-community/gui >=0.2.1`
+- `lin-community/font >=0.1.6`
+- `lin-community/image >=0.2.3`
+- `lin-community/gzip >=0.3.0`
+- `lin-community/input >=0.1.2`
+
+Optional Desktop Host (`cmd/desktop/lin.toml`):
+- `lin-community/window >=0.1.0`
+- `lin-community/gfx-ffi >=0.2.0`
+- `lin-community/input >=0.1.2`
+
+## Verified Commands
+
+```bash
+lin fetch .
+lin fmt --check .
+lin check --deny-warnings .
+lin test --no-cache -v .
+lin test --no-cache --race -v .
+(cd cmd/headless && lin run . -- --verify-golden --out ../../out --golden-dir ../../tests/golden)
+(cd cmd/desktop && lin fetch . && lin check --deny-warnings . && lin test --no-cache -v .)
+lin build src/client --target wasm32-none -o web/site/build/engine.wasm
+node tests/wasm_smoke.mjs
+```
+
+## Known Limitations
+
+- Single-threaded CPU soft-rasterization takes `116.3 ms` (`0 B/op`) at `640x360` with shadows; interactive desktop frame rates benefit from `--backend gl` or future row-strip parallel rasterization.
+- Default world size is fixed at `3x3` chunks (`48x32x48` voxels) to keep browser WASM and headless CI fast.
+- `cmd/desktop` builds and submits OpenGL 3.3 chunk meshes with graceful fallback to `SoftRenderer3d`, while `window@0.1.0` does not yet expose `SwapBuffers()` for presenting a hardware GL backbuffer.

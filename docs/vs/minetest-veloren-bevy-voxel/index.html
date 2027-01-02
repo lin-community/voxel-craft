@@ -1,0 +1,213 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>voxel-craft vs Minetest (Luanti), Veloren &amp; Bevy Voxel Demos · Lin Programming Language</title>
+  <meta name="description" content="Honest architectural comparison between voxel-craft 0.1.0 (pure-Lin 3D voxel showcase for Lin Programming Language) and Minetest/Luanti, Veloren, and Bevy voxel demos.">
+  <link rel="canonical" href="https://lin-community.github.io/voxel-craft/vs/minetest-veloren-bevy-voxel/">
+  <link rel="alternate" hreflang="en" href="https://lin-community.github.io/voxel-craft/vs/minetest-veloren-bevy-voxel/">
+  <link rel="alternate" hreflang="zh-CN" href="https://lin-community.github.io/voxel-craft/zh/">
+  <link rel="alternate" hreflang="x-default" href="https://lin-community.github.io/voxel-craft/vs/minetest-veloren-bevy-voxel/">
+  <link rel="alternate" type="text/plain" title="LLMs.txt" href="../../llms.txt">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="voxel-craft · Lin Programming Language">
+  <meta property="og:title" content="voxel-craft vs Minetest / Luanti, Veloren &amp; Bevy Voxel Demos">
+  <meta property="og:description" content="Scope-honest comparison of voxel-craft (pure-Lin 9-crate showcase) against full C++ and Rust voxel engines.">
+  <meta property="og:url" content="https://lin-community.github.io/voxel-craft/vs/minetest-veloren-bevy-voxel/">
+  <meta property="og:image" content="https://lin-community.github.io/voxel-craft/assets/og-card.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="voxel-craft vs Minetest / Luanti, Veloren &amp; Bevy Voxel Demos">
+  <meta name="twitter:description" content="How Lin Lang's pure-Lin voxel showcase compares to Minetest/Luanti, Veloren, and Bevy voxel demos.">
+  <meta name="twitter:image" content="https://lin-community.github.io/voxel-craft/assets/og-card.png">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "TechArticle",
+    "headline": "voxel-craft vs Minetest (Luanti), Veloren & Bevy Voxel Demos",
+    "programmingLanguage": "Lin",
+    "softwareVersion": "0.1.0",
+    "url": "https://lin-community.github.io/voxel-craft/vs/minetest-veloren-bevy-voxel/",
+    "isPartOf": "https://lin-community.github.io/voxel-craft/"
+  }
+  </script>
+  <link rel="icon" type="image/svg+xml" href="../../assets/logo.svg">
+  <link rel="preload" href="../../assets/InterVariable.woff2" as="font" type="font/woff2" crossorigin>
+  <script>
+    (() => {
+      const root = document.documentElement;
+      const q = new URLSearchParams(location.search).get("theme");
+      let t = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+      try { const s = localStorage.getItem("lin-doc-theme"); if (s === "light" || s === "dark") t = s; } catch {}
+      if (q === "light" || q === "dark") t = q;
+      root.dataset.theme = t;
+    })();
+  </script>
+  <link rel="stylesheet" href="../../index.css">
+</head>
+<body id="top">
+  <svg hidden aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="i-sun" viewBox="0 0 24 24"><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5M17 12a5 5 0 1 1-10 0 5 5 0 0 1 10 0"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20.5 14A9 9 0 0 1 10 3.5 9 9 0 1 0 20.5 14Z"/></symbol>
+    <symbol id="i-menu" viewBox="0 0 24 24"><path d="M3 6h18M3 12h18M3 18h18"/></symbol>
+    <symbol id="i-lang" viewBox="0 0 24 24"><path d="M3 5h11M8 3v2m4 0C11 10 8 13 3 15m2-7c1 2.5 4 5 6.5 6M12 21l4.5-11 4.5 11m-7-4h5"/></symbol>
+  </svg>
+
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="../../">
+        <img src="../../assets/logo.svg" width="30" height="30" alt="">
+        <span class="brand-word">voxel-craft</span>
+        <span class="brand-ver">v0.1.0</span>
+      </a>
+      <nav class="main-nav" id="mainNav" aria-label="Primary">
+        <a href="../../">Overview</a>
+        <a href="../../guides/chunk-mesh-voxel-engine/">Engine Guide</a>
+        <a href="../../llms.txt">llms.txt</a>
+      </nav>
+      <div class="header-actions">
+        <a class="lang-btn" href="../../zh/" aria-label="Switch to Chinese">
+          <svg class="icon" aria-hidden="true"><use href="#i-lang"></use></svg>
+          <span>中文</span>
+        </a>
+        <button class="icon-btn" id="themeBtn" type="button" aria-label="Toggle theme">
+          <svg class="icon icon-moon" aria-hidden="true"><use href="#i-moon"></use></svg>
+          <svg class="icon icon-sun" aria-hidden="true"><use href="#i-sun"></use></svg>
+        </button>
+        <button class="icon-btn menu-btn" id="menuBtn" type="button" aria-label="Menu" aria-expanded="false" aria-controls="mainNav">
+          <svg class="icon" aria-hidden="true"><use href="#i-menu"></use></svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <section class="sub-hero">
+    <div class="container">
+      <div class="breadcrumb">
+        <a href="../../">voxel-craft</a>
+        <span>/</span>
+        <span>Comparison</span>
+      </div>
+      <h1>voxel-craft vs Minetest (Luanti), Veloren &amp; Bevy Voxel Demos</h1>
+      <p>An honest engineering comparison between <code>voxel-craft</code> — a compact pure-Lin showcase validating 9 Lin Programming Language registry crates — and mature C++/Rust voxel engines and demos.</p>
+    </div>
+  </section>
+
+  <main class="section">
+    <div class="container prose">
+      <div class="callout" style="margin-top: 0;">
+        <strong>Scope Honesty First:</strong> <code>voxel-craft</code> is <em>not</em> a production multiplayer game engine competing with Minetest/Luanti or Veloren. It is a self-contained, zero-FFI-core showcase (default <code>3×3</code> chunks, <code>48×32×48</code> voxels) engineered to verify that Lin's pure-language packages (<code>vecmath</code>, <code>render3d</code>, <code>noise</code>, <code>draw2d</code>, <code>gui</code>, <code>font</code>, <code>image</code>, <code>gzip</code>, <code>input</code>) compose cleanly across Native, <code>wasm32-none</code>, and optional OpenGL 3.3 hosts.
+      </div>
+
+      <h2>Architecture &amp; Capability Matrix</h2>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Dimension</th>
+              <th>voxel-craft (v0.1.0)</th>
+              <th>Minetest / Luanti</th>
+              <th>Veloren</th>
+              <th>Bevy Voxel Demos</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>Primary Language</strong></td>
+              <td>Pure Lin (<code>&gt;=0.22.0</code>)</td>
+              <td>C++ core + Lua modding API</td>
+              <td>Rust + WGSL shaders</td>
+              <td>Rust (Bevy ECS)</td>
+            </tr>
+            <tr>
+              <td><strong>Project Role</strong></td>
+              <td>Ecosystem showcase &amp; determinism benchmark</td>
+              <td>Production voxel game platform &amp; mod host</td>
+              <td>Full open-world multiplayer voxel RPG</td>
+              <td>Community ECS / GPU meshing templates</td>
+            </tr>
+            <tr>
+              <td><strong>Default World Scope</strong></td>
+              <td>Fixed <code>3×3</code> chunks (<code>48×32×48</code>)</td>
+              <td>Infinite streaming 16³ mapblocks + DB</td>
+              <td>Large streamed procedural world + networking</td>
+              <td>Varies (chunk streaming or single-region)</td>
+            </tr>
+            <tr>
+              <td><strong>Core Rendering</strong></td>
+              <td>Pure-Lin <code>SoftRenderer3d</code> + optional <code>cmd/desktop</code> GL 3.3</td>
+              <td>IrrlichtMt (OpenGL / GLES)</td>
+              <td><code>wgpu</code> (Vulkan / Metal / DX12)</td>
+              <td>Bevy <code>wgpu</code> PBR pipeline</td>
+            </tr>
+            <tr>
+              <td><strong>Meshing Strategy</strong></td>
+              <td><code>18×34×18</code> padded <code>@NoGC</code> 2D greedy mesher (<code>4.4 ms</code>, <code>0 B/op</code>, <code>-68.63%</code> quads)</td>
+              <td>Chunk face culling + mesh caching</td>
+              <td>Threaded greedy meshing + LOD terrain</td>
+              <td>Usually <code>block-mesh-rs</code> greedy meshing</td>
+            </tr>
+            <tr>
+              <td><strong>Correctness Proof</strong></td>
+              <td>128-bit differential check vs naive mesher + 4 golden PNGs + bit-exact Native/WASM hash</td>
+              <td>Extensive C++/Lua integration tests</td>
+              <td>Unit/integration tests + simulation checks</td>
+              <td>Depends on individual demo crate</td>
+            </tr>
+            <tr>
+              <td><strong>Browser / Headless</strong></td>
+              <td>First-class <code>wasm32-none</code> &amp; zero-GPU headless golden PNG CLI</td>
+              <td>Desktop/Android focus (experimental WASM ports)</td>
+              <td>Desktop native (GPU required for client)</td>
+              <td>WebGL2/WebGPU via <code>wasm-bindgen</code></td>
+            </tr>
+            <tr>
+              <td><strong>Chunk Persistence</strong></td>
+              <td>RFC 1952 <code>gzip</code> <code>VCHK</code> v1 (<code>73,908 → 4,504 B</code>, <code>6.09%</code>)</td>
+              <td>SQLite / PostgreSQL / LevelDB map backends</td>
+              <td>SQLite / RON world &amp; character persistence</td>
+              <td>Usually omitted or custom serde</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h2>Where voxel-craft Stands Out</h2>
+      <ul>
+        <li><strong>Zero-FFI Core Across 9 Crates:</strong> The entire simulation, procedural texture synthesis, greedy meshing, raycasting, AABB physics, <code>gzip</code> persistence, HUD layout, TrueType glyph rasterization, and software 3D rasterization run without a single C dependency or external asset file.</li>
+        <li><strong>Differential Mesher Verification:</strong> Instead of trusting greedy meshing visually alone, <code>src/core_test.lin</code> compares every visible unit face emitted by the greedy mesher against a reference naive per-face mesher via an order-independent 128-bit fingerprint.</li>
+        <li><strong>Bit-Exact Native vs <code>wasm32-none</code> Determinism:</strong> Running <code>cmd/headless</code> and <code>node tests/wasm_smoke.mjs</code> asserts the exact same <code>WorldHash64</code> (<code>0xbff548c44b4dda12</code>) across CPU architectures and WebAssembly.</li>
+        <li><strong>Clean FFI Isolation:</strong> Native OS windowing (<code>window</code>) and OpenGL 3.3 bindings (<code>gfx-ffi</code>) live exclusively in <code>cmd/desktop</code>, with automatic fallback to <code>SoftRenderer3d</code> and GPU-free CI testing via <code>Window.OpenMock</code>.</li>
+      </ul>
+
+      <h2>When to Choose Another Project</h2>
+      <ul>
+        <li><strong>Choose Minetest / Luanti</strong> if you want a battle-tested voxel platform with massive worlds, multiplayer servers, and a large Lua modding ecosystem.</li>
+        <li><strong>Choose Veloren</strong> if you want a complete multiplayer voxel action RPG with advanced <code>wgpu</code> shaders, NPC simulation, and world streaming.</li>
+        <li><strong>Choose Bevy Voxel Demos</strong> if you are already building a Rust GPU-first game on Bevy ECS and need hardware-accelerated PBR pipelines and WebGPU today.</li>
+        <li><strong>Explore <code>voxel-craft</code></strong> if you are evaluating the <strong>Lin Programming Language</strong>, studying zero-allocation greedy meshing and 3D DDA in readable pure-Lin code, or building deterministic headless/WASM 3D tools on <code>render3d</code> + <code>vecmath</code>.</li>
+      </ul>
+
+      <p><a class="btn btn-primary" href="../../guides/chunk-mesh-voxel-engine/">Continue to the Chunk &amp; Greedy Mesh Engine Guide</a></p>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      <div class="footer-bottom" style="margin-top: 0; padding-top: 0; border-top: 0;">
+        <span><a href="../../">voxel-craft v0.1.0</a> · Lin Programming Language Showcase</span>
+        <span>
+          <a href="https://lin-community.github.io/grove/" target="_blank" rel="noopener noreferrer">Grove</a> ·
+          <a href="https://lin-community.github.io/arbor/" target="_blank" rel="noopener noreferrer">Arbor</a> ·
+          <a href="https://lin-community.github.io/acorn/" target="_blank" rel="noopener noreferrer">Acorn</a> ·
+          <a href="https://github.com/linlang-dev/lin" target="_blank" rel="noopener noreferrer">linlang-dev/lin</a>
+        </span>
+      </div>
+    </div>
+  </footer>
+
+  <script src="../../index.js" defer></script>
+</body>
+</html>

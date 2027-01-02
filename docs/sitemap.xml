@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url>
+    <loc>https://lin-community.github.io/voxel-craft/</loc>
+  </url>
+  <url>
+    <loc>https://lin-community.github.io/voxel-craft/zh/</loc>
+  </url>
+  <url>
+    <loc>https://lin-community.github.io/voxel-craft/vs/minetest-veloren-bevy-voxel/</loc>
+  </url>
+  <url>
+    <loc>https://lin-community.github.io/voxel-craft/guides/chunk-mesh-voxel-engine/</loc>
+  </url>
+  <url>
+    <loc>https://lin-community.github.io/voxel-craft/llms.txt</loc>
+  </url>
+</urlset>
